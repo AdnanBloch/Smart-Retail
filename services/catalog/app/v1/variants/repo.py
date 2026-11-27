@@ -1,5 +1,16 @@
 """Variants (RFC 0004 §3.1.2). Writes bump the root product's version (CAT-1) and
-are audited against the product."""
+are audited against the product.
+
+Called by products/routes.py add_variant and variants/routes.py, through
+variants/dependencies.py variant_repo. Every write locks the product with
+products/repo.py lock_for_change (so no edits while ``publishing``, CAT-D14) and
+ends with after_published_change: a published product gets
+catalog.product.updated in the same commit, or a 409 WouldBreakPublished.
+Stock rows are made only at publish (sync_downstream, and inventory's consumer
+of catalog.product.published). A variant added to a product that is already
+published has none until the next publish (open question CAT-Q2, RFC 0004).
+Walkthrough: docs/walkthroughs/02-product-publishing.md §1.
+"""
 
 import uuid
 from dataclasses import dataclass

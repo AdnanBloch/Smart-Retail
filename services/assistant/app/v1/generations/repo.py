@@ -5,6 +5,12 @@ anything is generated: catalog returns the merchant's own products (drafts
 included) and other merchants' published ones, so the product's
 ``merchant_id`` must equal the token's merchant claim, else ``403`` (AST-D24).
 A product the merchant cannot see at all is ``404``; catalog down is ``503``.
+
+Callers: generations/routes.py (``owned_product``, ``snapshot``, the list and
+``applied`` endpoints), service.py ``Generator.run`` and bulk_repo.py
+``run_bulk_job`` (``build_request``, ``GenerationRepo.insert``). Catalog is
+reached over HTTP: core/clients/catalog.py ``get_product`` → catalog
+products/routes.py ``get_product`` → ``ProductRepo.get``.
 """
 
 import uuid
@@ -168,7 +174,11 @@ class GenerationRepo:
 
     async def insert(self, record: GenerationRecord) -> tuple[Generation, bool]:
         """Generation row + budget charge + outbox row, in the caller's transaction.
-        Returns the row and whether the output filter changed the content."""
+        Returns the row and whether the output filter changed the content.
+
+        Never commits: the caller's ``session.begin()`` does (service.py, bulk_repo.py).
+        ``emit_interaction`` only adds the outbox row; outbox-relay publishes it
+        after that commit and analytics consumes it (core/events.py)."""
         content, filtered = filter_output(record.content)
         cost: Decimal = cost_of(
             self.settings, record.model, record.prompt_tokens, record.completion_tokens

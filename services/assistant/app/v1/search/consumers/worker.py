@@ -4,6 +4,15 @@ Consumer group ``assistant-indexer`` (AST-15) on the three catalog product
 topics, on the platform's ``EventConsumer`` (dedupe, retry, DLQ, manual
 offset commit). At start-up the configured embedding model is checked
 against ``index_state`` (``check_index_model``).
+
+Run by the ``indexer-worker`` container (docker-compose.yml). The events are
+written by catalog (products/events.py, through its outbox) and published by
+``outbox-relay``. ``build`` maps each event type to a handler in
+product_events.py; ``serve`` and ``EventConsumer`` are in
+smartretail_common/events/consumer.py: they decode, claim the event_id in
+``processed_events`` and call the handler in one transaction, then commit the
+Kafka offset. The real work is indexing_repo.py ``IndexingRepo``.
+Walkthrough: docs/walkthroughs/05-assistant-and-events.md §A1.
 """
 
 import asyncio
@@ -26,6 +35,8 @@ GROUP = "assistant-indexer"
 TOPICS = ("catalog.product.published", "catalog.product.updated", "catalog.product.unpublished")
 
 
+# Handlers by event_type: published/updated -> index_handler, unpublished -> unpublish_handler
+# (product_events.py). Walkthrough: docs/walkthroughs/05-assistant-and-events.md §A1.
 def build(
     settings: Settings, codec: AvroCodec, dlq: Publisher, embeddings: EmbeddingProvider
 ) -> EventConsumer:

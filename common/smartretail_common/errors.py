@@ -2,6 +2,19 @@
 
 Services subclass these errors and own their ``type`` slugs; this module only
 knows how to serialise them.
+
+WHO USES IT: every service raises subclasses, usually from its
+app/core/errors.py. ``install_error_handlers`` is installed by app.py
+``install_platform`` in every service's main.py, so a ``DomainError`` raised
+anywhere in a request becomes ``application/problem+json`` with its status.
+
+The class also decides retry behaviour outside HTTP:
+
+* ``DependencyUnavailable`` (and ``is_connection_error``): the
+  events/consumer.py base waits and retries without limit instead of
+  dead-lettering; celery_app.py ``TASK_DEFAULTS`` auto-retries it.
+* status < 500 vs >= 500: temporal.py ``as_activity_errors`` makes a 4xx
+  non-retryable (the workflow compensates) and lets a 5xx retry.
 """
 
 import logging

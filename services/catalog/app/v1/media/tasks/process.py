@@ -17,6 +17,14 @@ The result is data, never an exception, for the one business outcome —
 failures raise and are retried by Celery, then by Temporal.
 
 Object keys are deterministic, so a re-run overwrites identical objects.
+
+WHO CALLS IT: products/workflows/activities.py PublishingActivities.process_media,
+through ``self.media_jobs`` (a ``MediaJobs`` Protocol). worker.py chooses the
+runner: CeleryMediaJobs when CATALOG_MEDIA_VIA_CELERY is true (compose), else
+InlineMediaJobs. WHAT RUNS NEXT: with Celery, media/tasks/jobs.py process_media
+in catalog-celery, which calls ``derive_and_store`` below → storage.py
+MinioStorage get/put and processing.py derive.
+Walkthrough: docs/walkthroughs/02-product-publishing.md §3.
 """
 
 import asyncio
@@ -117,6 +125,8 @@ class CeleryMediaJobs:
         storage_key: str,
         heartbeat: Heartbeat,
     ) -> Result:
+        # By name: the task is @app.task(name=PROCESS_MEDIA_TASK) in media/tasks/jobs.py,
+        # routed to queue catalog.media (core/celery_app.py).
         pending = await asyncio.to_thread(
             self.app.send_task,
             PROCESS_MEDIA_TASK,
@@ -126,6 +136,8 @@ class CeleryMediaJobs:
             asyncio.to_thread(pending.get, timeout=self.timeout, propagate=True)
         )
         try:
+            # Heartbeat while waiting, so Temporal's 30 s heartbeat timeout
+            # (STEP_OPTIONS in publishing.py) does not fire on a slow job.
             while True:
                 done, _ = await asyncio.wait({waiting}, timeout=self.heartbeat_every)
                 if done:

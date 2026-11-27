@@ -62,20 +62,92 @@ flowchart LR
 
 **Short answer.** We use **key-hash partitioning**. Every event is produced with
 a key, which is the id of the entity the event is about: `product_id`,
-`order_id`, `variant_id` or `user_id`. Kafka's default partitioner takes
-`murmur2(key) mod partitions`, so every event for one entity lands on the same
-partition. Kafka guarantees order within a partition, so **all events for one
+`order_id`, `variant_id` or `user_id`. We set no `partitioner`, so
+librdkafka's default (`consistent_random`) applies: `CRC32(key) mod partitions`,
+and random only when the key is null, which never happens here. (Java clients
+use `murmur2` instead, so a Java producer would place the same key on a
+different partition; all our producers are Python.) Every event for one entity
+lands on the same partition. Kafka guarantees order within a partition, so **all events for one
 order are consumed in the order they happened**. Events for different orders run
 in parallel on different partitions.
 
-**Why this matters.** Take `order.created` then `order.cancelled` for the same
-order. A consumer that sees them in the wrong order would act on a cancelled
-order as if it were live. With the key equal to `order_id`, both events are on
-one partition, and one consumer in the group reads them in sequence.
+**Why this matters.** Take three `shipment.status_changed` events for one
+order: `shipped`, `in_transit`, `delivered`. A consumer that read `delivered`
+before `shipped` would show the customer a parcel going backwards. With the key
+equal to `order_id`, all three are on one partition **of that topic**, and one
+consumer in the group reads them in sequence. The same holds for repeated
+`catalog.product.published` events of one product.
+
+**What the key does not give: order across topics.** Each event type is its own
+topic (§1.1). `order.created` and `order.cancelled` for the same order are on
+two different topics, so Kafka gives **no** order between them. A consumer may
+read the cancel first. The design accepts this and makes every consumer
+tolerate it, instead of relying on arrival order:
+
+- **The truth is not in the events.** An order's state lives in `order_db`
+  and its saga in Temporal. No consumer rebuilds an order's state by
+  replaying its events in order.
+- **Handlers are idempotent and order-tolerant.** Dedupe by `event_id`;
+  releasing a reservation that is already released or expired is a success;
+  analytics keeps `last_sold_at` with `$max`, so a late event never moves it
+  backwards.
+- **Late cross-topic pairs are repaired.** Analytics re-correlates an
+  `order.confirmed` that arrived before its `assistant.interaction`
+  (48-hour lookback, [RFC 0008](rfcs/0008-analytics-service.md)).
+
+If a future consumer needs strict order across event types of one entity
+(for example a full event-sourced order history), the change is one topic per
+**aggregate** (`smartretail.order`, all order events in it) for that domain.
+That is the trigger to revisit §1.1.
+
+### 1.1 Why one topic per event type
+
+**Short answer.** RFC 0000 §3.1.2.3 fixes the topic as the event name under the
+prefix, `smartretail.<domain>.<event>`, with **one schema per topic**
+(ARC-D13). Most of what the platform does per event (schema check, cleanup
+policy, DLQ, replay, consumer subscription) then works per topic with no
+extra machinery.
+
+| Need | With one topic per event type | With one topic for everything (or per domain) |
+| --- | --- | --- |
+| Schema compatibility (C5) | One Registry subject per topic; `make schemas-check` checks each event's schema alone | A union schema or `RecordNameStrategy`; one event's change is checked against all others in the topic |
+| Retention and compaction | `compact` only where the latest state per key is what a new consumer needs (`identity.merchant.status_changed`, `catalog.product.published`), `delete` + 7 days elsewhere | Cannot compact a topic that mixes state events with history events |
+| Poison messages (C6, PLT-D8) | `<topic>.dlq` per event; `make dlq-replay TOPIC=…` replays one kind of event | One DLQ mixes every failure; replay is all or nothing |
+| What a consumer reads | Only the topics it has handlers for; `notification` never downloads catalog traffic | Every consumer reads, decodes and drops events it does not want |
+| Scaling a busy event | Partitions, retention and lag alerts set per topic (e.g. more partitions for `order.*`) | One setting for all traffic |
+
+**"Doesn't that mean one consumer to write and run per topic?" No.** The rule
+is **one consumer process per service, subscribed to several topics**
+([RFC 0000 §3.1.2.4](rfcs/0000-architecture.md#3124-event-envelope);
+RFC 0008 Q2: "per service, not per topic; fewer containers"). In code, a
+service builds one `EventConsumer` with a dict `event_type → handler`, and the
+topics it subscribes to come from that dict
+([`EventConsumer.topics`](../common/smartretail_common/events/consumer.py)).
+Adding an event type to a service means one catalogue row, one Avro schema
+and one handler function. There is no new container, consumer group or
+deployment. Topics, DLQs and schemas are created from
+[`catalogue.json`](../common/smartretail_common/events/catalogue.json) by
+`make topics`, so they are not configured by hand either.
+
+**Scaling.** A consumer group's parallelism is the number of partitions it is
+assigned **across all its topics**. `analytics` subscribes to 16 topics × 3
+partitions, so up to 48 partitions can be spread over its replicas. One shared
+3-partition topic would cap it at 3. A hot event type can get more partitions
+without touching the others. The cost is more topics to own: 16 topics plus
+16 DLQs today, which Kafka handles easily (clusters run thousands). It is
+managed as data in the catalogue, not by hand.
+
+**What we give up.** Ordering across event types of one entity (above). That
+is the stated trade-off, and the revisit trigger.
+
+Binding: [RFC 0000 §3.1.2.3](rfcs/0000-architecture.md#3123-event-catalogue)
+(naming, one schema per topic, C3, C5), ARC-D13; RFC 0001 PLT-D8 (partitions,
+DLQ per topic); [RFC 0008](rfcs/0008-analytics-service.md) Q2 (one consumer per
+service).
 
 | Topic family | Key | Why that key | Consumers (group) |
 | --- | --- | --- | --- |
-| `identity.*` | `user_id` | A merchant's status changes must apply in order | `catalog`, `analytics`, `notification` |
+| `identity.*` | `user_id` | A merchant's status changes must apply in order | `analytics`, `notification` (catalog's planned merchant-suspension consumer is not built yet) |
 | `catalog.product.*` | `product_id` | published → updated → unpublished for one product must not be reordered | `inventory`, `analytics`, `assistant-indexer` |
 | `order.*`, `payment.*`, `shipment.*` | `order_id` | The whole lifecycle of one order is one ordered stream | `inventory` (cancel), `notification`, `analytics` |
 | `inventory.*` | `variant_id` | Stock for one variant is one ordered stream | `analytics`, `notification` |
@@ -92,22 +164,22 @@ must move.
 ```mermaid
 flowchart LR
     subgraph producer["Producer: key = order_id"]
-        e1["order A: created"]
-        e2["order B: created"]
-        e3["order A: cancelled"]
+        e1["order A: shipped"]
+        e2["order B: shipped"]
+        e3["order A: delivered"]
     end
-    subgraph topic["smartretail.order.* (3 partitions)"]
-        p0[["partition 0<br/>A created → A cancelled"]]
-        p1[["partition 1<br/>B created"]]
+    subgraph topic["smartretail.shipment.status_changed (3 partitions)"]
+        p0[["partition 0<br/>A shipped → A delivered"]]
+        p1[["partition 1<br/>B shipped"]]
         p2[["partition 2"]]
     end
     subgraph group["consumer group: inventory"]
         c1["replica 1<br/>owns p0, p1"]
         c2["replica 2<br/>owns p2"]
     end
-    e1 -- "murmur2(A) mod 3 = 0" --> p0
+    e1 -- "CRC32(A) mod 3 = 0" --> p0
     e3 -- "same key, same partition" --> p0
-    e2 -- "murmur2(B) mod 3 = 1" --> p1
+    e2 -- "CRC32(B) mod 3 = 1" --> p1
     p0 --> c1
     p1 --> c1
     p2 --> c2
@@ -123,7 +195,7 @@ and [`services/inventory/app/v1/stock/events.py`](../services/inventory/app/v1/s
 
 | Method | Why not |
 | --- | --- |
-| Round-robin (no key) | Spreads load evenly, but loses all ordering: `order.cancelled` can be consumed before `order.created` |
+| Round-robin (no key) | Spreads load evenly, but loses per-entity ordering inside a topic: `delivered` can be consumed before `shipped` |
 | Custom partitioner (e.g. by merchant) | One large merchant becomes a hot partition, and it gives nothing the entity key does not already give |
 | One partition per topic | Total order, but no parallelism, and multi-partition behaviour is never tested |
 | Global ordering | Not needed: no business rule depends on the order of events for *different* entities |

@@ -2,6 +2,17 @@
 
 Every quantity change takes the row lock through ``in_locked_transaction``
 and writes its ledger row in the same transaction (I6).
+
+WHO CALLS IT
+* ``routes.py`` (``/api/v1/inventory``, via the gateway): list, get, set_on_hand,
+  adjust, movements. Ownership is checked on the locked row (``access.py``).
+* ``routes.py`` initialise_stock_items (``/internal/v1/inventory/stock-items``):
+  catalog-worker's publishing activity ``sync_downstream`` → initialise.
+* ``consumers/catalog_product_published.py`` (inventory-consumer): insert_initial,
+  inside the consumer's dedupe transaction, so it never commits.
+
+No ``inventory.*`` event is written here; merchant stock changes are ledger-only.
+Walkthrough: docs/walkthroughs/03-inventory.md §1.
 """
 
 import uuid
@@ -76,6 +87,7 @@ class StockRepo:
         actor: str,
     ) -> list[StockItem]:
         """INV-4: zero-quantity rows per variant; existing rows are never touched."""
+        # No row lock needed: an upsert (ON CONFLICT DO NOTHING) on a new row.
         await self.insert_initial(product_id, merchant_id, variants, actor=actor)
         await self.session.commit()
         rows = await self.session.scalars(

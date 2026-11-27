@@ -1,4 +1,20 @@
-"""ASGI entry point: ``uvicorn --factory main:create_application``."""
+"""ASGI entry point: ``uvicorn --factory main:create_application``.
+
+Builds the shared objects once and puts them on ``app.state``. Ctrl-click on a
+``Depends(...)`` in a route ends at a small getter that reads one of these:
+
+* ``settings``, ``hasher``, ``keyring``: read by ``get_settings``,
+  ``get_hasher``, ``get_keyring`` in app/core/dependencies.py, which the repo
+  factories in ``app/v1/*/dependencies.py`` use.
+* ``db``: read by ``get_db`` (``smartretail_common.db.get_session``), one
+  session per request.
+* ``verifier``: read by ``current_principal`` / ``require_roles`` in
+  ``smartretail_common.auth``. Here it holds identity's own public keys.
+
+Every URL is listed in app/router.py. Other services verify tokens with the
+keys this service serves at ``GET /api/v1/auth/jwks`` (their ``JWKS_URL``).
+Walkthrough: docs/walkthroughs/01-gateway-and-identity.md §3.
+"""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager

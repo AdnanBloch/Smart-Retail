@@ -8,6 +8,13 @@ Paths are forwarded unchanged. Anything unmatched is ``404 route-not-found``.
 
 Role sets here are coarse early rejection and must be looser than or equal
 to the service's own checks (GW-1); a gateway allow is never authorisation.
+
+How a route reaches a service: the third argument of ``_r`` is an upstream NAME.
+``main.py`` builds ``RouteTable(ROUTES, settings.upstreams)`` (start-up fails on an
+unknown name) and one httpx client per name; ``routes.py`` proxy calls
+``RouteTable.match`` and hands the rule to ``forward.py``. To find the code behind a
+path, open that service's ``app/router.py`` (same path; nothing is rewritten).
+Walkthrough: docs/walkthroughs/01-gateway-and-identity.md §1.
 """
 
 from dataclasses import dataclass, field

@@ -3,7 +3,7 @@
 The rules are the scripted provider's classifier (passed as a hint, so both
 providers go through the same parse) and the fallback whenever a real model's
 answer cannot be parsed or the provider is down — so routing never fails.
-Pure functions: no I/O.
+Pure functions: no I/O. Called by graph.py ``classify`` and ``hydrate``.
 """
 
 import json

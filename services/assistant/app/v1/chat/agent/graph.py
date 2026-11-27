@@ -11,6 +11,22 @@ The graph prepares the turn and ends with either an ``LLMRequest`` or a
 templated (``canned``) answer. Generation itself — the streamed provider call,
 cancellation and persistence — runs outside the graph in :mod:`.turn`, so a
 client disconnect cancels the provider stream directly (AST-D38).
+
+HOW TO READ THIS FILE: no node is called by name in Python. ``build_graph``
+registers each function with ``add_node``; LangGraph calls them in the order of
+the edges when chat/agent/turn.py ``ChatTurn._plan`` runs ``graph.astream``.
+``route`` picks the branch after ``classify``. Each node's ``deps`` (search
+service, LLM provider, prompts) comes from the run config built in
+``ChatTurn._plan``, read by ``deps_of``. Where the nodes reach out:
+
+* classify → ``deps.provider.complete`` (the ``LLMProvider`` from
+  core/clients/llm.py ``build_llm``); rules in intents.py are the fallback.
+* retrieve / compare → search/repo.py ``SearchRepo.search`` (pgvector + full text).
+* hydrate → search/service.py ``SearchService.hydrate`` → search/hydration.py
+  (live price and stock over HTTP; a catalog 404 de-indexes the product).
+* assemble_context → context.py ``assemble``.
+
+Walkthrough: docs/walkthroughs/05-assistant-and-events.md §A3.
 """
 
 import uuid

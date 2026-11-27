@@ -1,4 +1,15 @@
-"""ASGI entry point: ``uvicorn --factory main:create_application``."""
+"""ASGI entry point: ``uvicorn --factory main:create_application``.
+
+The ``catalog`` API container. Requests arrive through the gateway; the
+routers are listed in app/router.py. This is where every ``request.app.state``
+value used by a ``Depends(...)`` factory is set: ``db`` (core/db.py get_db),
+``settings`` (core/dependencies.py get_settings), ``verifier`` (token checks in
+smartretail_common.auth), ``publish_starter`` (products/dependencies.py
+publishing_repo) and ``storage`` (media/dependencies.py media_storage).
+Tests pass fakes for verifier, publish_starter and storage. The publishing workflow and
+the media job do not run here: see app/v1/products/workflows/worker.py (catalog-worker) and
+app/core/celery_app.py (catalog-celery).
+"""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -50,6 +61,7 @@ def create_application(
     application.state.settings = settings
     application.state.db = db
     application.state.verifier = verifier
+    # The real PublishStarter and MediaStorage behind the Protocols.
     application.state.publish_starter = publish_starter or TemporalPublishStarter(
         temporal, settings
     )

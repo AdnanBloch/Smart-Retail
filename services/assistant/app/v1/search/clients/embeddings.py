@@ -13,6 +13,13 @@
   ``DependencyUnavailable``, so the indexer waits and search degrades).
 
 Only search/ embeds, so the client lives under ``search/clients`` (AST-D29).
+
+Ctrl-click on ``embeddings.embed`` lands on the ``EmbeddingProvider`` Protocol
+(body ``...``). The object is built by ``build_embeddings`` at the bottom of this
+file, in three processes: main.py (API, ``app.state.embeddings``),
+consumers/worker.py ``main`` (indexer-worker) and reindex.py
+``reindex_with_settings`` (Celery). The only caller of ``embed`` is
+cache_repo.py ``EmbeddingCacheRepo.get_or_embed``.
 """
 
 import hashlib
@@ -141,6 +148,10 @@ class VoyageEmbeddings:
         return vectors
 
 
+# EmbeddingProvider is a Protocol; this picks the real one from EMBEDDING_PROVIDER (hashing by
+# default). Walkthrough: docs/walkthroughs/05-assistant-and-events.md §A3.
+# Changing the model makes stored vectors stale: worker.py check_index_model marks them
+# pending, and a reindex (reindex.py) rebuilds them.
 def build_embeddings(settings: Settings, http: httpx.AsyncClient) -> EmbeddingProvider:
     if settings.embedding_provider == "voyage":
         assert settings.voyage_api_key is not None  # Settings refuses otherwise

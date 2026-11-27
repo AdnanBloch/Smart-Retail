@@ -3,6 +3,9 @@
 Identifiers and step results only (B2): never the product. Plain dataclasses
 of strings so the default converter round-trips them and the workflow
 sandbox can import this module.
+
+Imported by both sides: workflows/client.py (start, query) and publishing.py /
+activities.py (the names below are the ``@activity.defn(name=...)`` strings).
 """
 
 from dataclasses import dataclass
@@ -16,6 +19,9 @@ class PublishInput:
     product_id: str
     workflow_id: str
     actor_id: str
+    # The request id of POST /status. Each activity sets it as the current request
+    # id (use_correlation_id), so audit rows, the catalog.product.published outbox
+    # row and the call to inventory carry it.
     correlation_id: str | None = None
 
 

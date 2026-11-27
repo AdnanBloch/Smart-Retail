@@ -1,4 +1,7 @@
-"""Builds the reservation repo for a request."""
+"""Builds the reservation repo for a request (``Depends(reservation_repo)`` in ``routes.py``).
+
+The session is per request (``app/core/db.py`` get_db reads ``app.state.db``). The repo
+commits it itself: every write goes through ``in_locked_transaction``."""
 
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession

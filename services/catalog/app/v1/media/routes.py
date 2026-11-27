@@ -25,5 +25,6 @@ async def remove_media(
     storage: MediaStorage = Depends(media_storage),
 ) -> Response:
     keys = await repo.remove(principal, media_id, version)
+    # After the commit and best effort: a failed delete leaves an orphan object, not a lost row.
     await delete_objects(storage, keys)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

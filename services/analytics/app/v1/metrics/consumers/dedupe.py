@@ -14,6 +14,12 @@ envelope to ``store.run(group, envelope, handler)``. This store:
 
 An unreachable Mongo raises ``MongoUnavailable`` (a ``DependencyUnavailable``):
 the base waits and retries the same message, never dead-letters it (ANL-D30).
+
+This is the concrete ``store`` behind ``EventConsumer``'s ``DedupeStore``
+type: it is built in consumers/__init__.py ``build`` (live group, archives
+envelopes) and in backfill_repo.py ``backfill`` (``record_raw=False``). The
+``handler`` it runs is ``rollup_handler`` (consumers/__init__.py).
+Walkthrough: docs/walkthroughs/04-after-the-order.md §4.
 """
 
 from collections.abc import Callable

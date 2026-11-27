@@ -3,6 +3,21 @@
 One worker for inventory, with Beat embedded (PLT-13), on the durable queue
 ``inventory.maintenance``. The schedule lives here so it is reviewable in one
 diff. Every scheduled task is safe to run twice.
+
+Beat only sends a task NAME; the worker runs the function registered with
+``@app.task(name=...)`` under that name (Ctrl-click cannot follow it):
+
+* ``smartretail.inventory.sweep_expired_reservations`` →
+  ``app/v1/reservations/tasks/maintenance.py`` → ``sweeper.sweep_once`` →
+  ``ReservationRepo.expire_due``;
+* ``smartretail.inventory.sweep_processed_events`` → ``app/core/tasks.py`` →
+  ``smartretail_common.events.dedupe.sweep``;
+* ``smartretail.inventory.reconcile_inventory_ledger`` →
+  ``app/v1/stock/tasks/maintenance.py`` → ``app/v1/stock/reconcile.py`` reconcile_once.
+
+``include`` below is what imports those modules, so the names get registered.
+Runs as the ``inventory-celery`` container. Walkthrough:
+docs/walkthroughs/03-inventory.md §3 and §4.
 """
 
 import os

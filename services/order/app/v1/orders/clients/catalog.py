@@ -4,6 +4,13 @@ The platform's one synchronous cross-service call. It forwards **the end
 user's token**, so catalog applies exactly the visibility rule it applies at
 the edge: an unpublished product is a 404 to a customer. One retry on a
 connect error; anything else that is not an answer is ``503``.
+
+Called by snapshot.py ``take``, from ``OrderRepo.place`` between T1 and T2 (no
+transaction open). The request goes straight to the catalog container, not
+through the gateway. On the other side: catalog app/v1/products/routes.py
+``get_product`` → ``ProductRepo.get``. One instance per process, built in
+main.py and handed out by dependencies.py ``catalog_client``.
+Walkthrough: docs/order-flow-walkthrough.md §5.
 """
 
 import uuid

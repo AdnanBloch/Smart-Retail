@@ -1,5 +1,8 @@
 """Platform maintenance for notification's consumer (PLT-17): the dedupe table is
-the consumer base's, not an entity's, so it lives in ``core`` (ARC-D27)."""
+the consumer base's, not an entity's, so it lives in ``core`` (ARC-D27).
+
+Started by Beat by name (``sweep-processed-events`` in core/celery_app.py, daily
+03:00); the delete itself is ``smartretail_common.events.dedupe.sweep``."""
 
 from app.core.celery_app import SWEEP_DEDUPE_TASK, app
 from app.core.config import get_settings

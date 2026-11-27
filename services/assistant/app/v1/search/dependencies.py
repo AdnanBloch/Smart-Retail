@@ -1,4 +1,8 @@
-"""Builds the search service for a request."""
+"""Builds the search service for a request.
+
+``Depends(search_service)`` in search/routes.py lands here. ``embeddings`` and
+``hydrator`` are read from ``app.state``, set in main.py ``create_application``.
+"""
 
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession

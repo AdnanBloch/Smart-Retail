@@ -6,6 +6,14 @@ sufficient on its own (a replay, a product published while inventory was
 being rebuilt). Idempotent by state as well as by ``processed_events``: the
 topic is compacted, so a replay can reach events older than the dedupe
 retention, and existing rows are never touched (INV-4).
+
+Producer: catalog's publishing workflow writes the outbox row
+(``services/catalog/app/v1/products/publishing_repo.py`` PublishingRepo.complete);
+outbox-relay publishes it.
+Caller: ``inventory-consumer``, which finds ``handle`` by event type in the dict in
+``app/core/consumer.py`` and runs it in the ``processed_events`` claim transaction.
+Next: ``StockRepo.insert_initial`` (``app/v1/stock/repo.py``), which does not commit.
+Inactive variants get no stock row. Walkthrough: docs/walkthroughs/03-inventory.md §5.
 """
 
 import uuid

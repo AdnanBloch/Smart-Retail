@@ -1,4 +1,11 @@
-"""search/ Celery tasks: ``run_reindex`` and ``anonymise_query_log`` (§3.1.1.4)."""
+"""search/ Celery tasks: ``run_reindex`` and ``anonymise_query_log`` (§3.1.1.4).
+
+Both run in ``assistant-celery``. ``run_reindex`` is sent by name from
+search/routes.py ``reindex``; its work is reindex.py ``reindex_with_settings``.
+A ``DependencyUnavailable`` (embedding provider down) is retried by TASK_DEFAULTS
+and the rerun resumes safely. ``anonymise_query_log`` is a Beat entry in
+core/celery_app.py.
+"""
 
 from datetime import UTC, datetime, timedelta
 

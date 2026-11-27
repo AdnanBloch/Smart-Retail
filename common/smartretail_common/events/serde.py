@@ -9,6 +9,13 @@ Payload fields marked ``"sr.json": true`` in a schema hold free-form JSON
 (variant ``options``, ``search_document``): they travel as a JSON string and
 are decoded back into objects, so consumers see the same shape the producer
 wrote.
+
+WHO CALLS IT: outbox.py ``write_outbox`` calls ``validate_payload``.
+``AvroCodec.encode`` is called by events/relay.py ``run_once``;
+``AvroCodec.decode`` by events/consumer.py ``EventConsumer._outcome`` (and the
+order lab). The codec is built in relay.py ``main`` and consumer.py ``serve``
+over an ``HttpSchemaRegistry`` (events/schema_registry.py).
+Walkthrough: docs/walkthroughs/05-assistant-and-events.md §B2, §B3.
 """
 
 import io

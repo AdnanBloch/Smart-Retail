@@ -5,6 +5,9 @@ enclosed text is data; each block carries its id, live price and stock.
 When the whole prompt exceeds ``LLM_CONTEXT_TOKEN_BUDGET``, the oldest memory
 turns go first, then the lowest-ranked products; the current question is
 never dropped.
+
+Called by graph.py ``assemble_context`` and ``clarify``; ``fallback_answer`` by
+turn.py ``ChatTurn.run`` when the provider fails before the first token.
 """
 
 from dataclasses import dataclass

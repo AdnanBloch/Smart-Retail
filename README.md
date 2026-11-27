@@ -96,15 +96,30 @@ make seed      # accounts and categories; then 6 products published through the 
                # stock, and 4 orders through the saga (idempotent)
 ```
 
-`make up` starts both Compose profiles, `core` and `workflow`
-(`PROFILES=--profile core make up` starts Milestone 1 alone). On an existing
-volume it creates any missing databases first, so no reset is needed.
+`make up` starts every Compose profile: `core`, `workflow`, `events`, `ai` and
+`devtools`. The stack is for debugging and review, so the dev tools start too.
+`PROFILES=--profile core make up` starts Milestone 1 alone. On an existing
+volume `make up` creates any missing databases first, so no reset is needed.
 
-| URL | What |
-| --- | --- |
-| <http://localhost:8000/docs> | Aggregated API docs |
-| <http://localhost:8080> | Temporal UI, namespace `smartretail` (port `TEMPORAL_UI_PORT`) |
-| <http://localhost:9001> | MinIO console (`MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`) |
+When the stack is healthy, `make up` prints these URLs. `make urls` prints them
+again at any time, with the ports from `.env`. Every port is bound to
+`127.0.0.1` only.
+
+| URL | What | Port variable |
+| --- | --- | --- |
+| <http://localhost:8000/docs> | Aggregated API docs (gateway) | — |
+| <http://localhost:8080> | Temporal UI, namespace `smartretail` | `TEMPORAL_UI_PORT` |
+| <http://localhost:15672> | RabbitMQ management (`RABBITMQ_DEFAULT_USER` / `RABBITMQ_DEFAULT_PASS`) | — |
+| <http://localhost:9001> | MinIO console (`MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`) | — |
+| <http://localhost:8095> | Order lab: demo shop, per-order step tracer, docs and walkthroughs ([tools/order_lab/README.md](tools/order_lab/README.md)) | `ORDER_LAB_PORT` |
+| <http://localhost:8077> | Review explorer: decisions, rules, flows, failure cases ([tools/review_explorer/README.md](tools/review_explorer/README.md)) | `REVIEW_UI_PORT` |
+| <http://localhost:8090> | Kafka UI: topics, decoded Avro messages, consumer lag | `KAFKA_UI_PORT` |
+| <http://localhost:8091> | Adminer: server `postgres`, a service role such as `order_role` | `ADMINER_PORT` |
+
+The review explorer is built from `docs/` and the code when `make up` runs.
+After you change a doc or the code, run `make review-ui` to rebuild it, then
+refresh the page. `make lab-down` stops the dev tools and leaves the rest of the
+stack running; `make lab` starts them again.
 
 | Seeded account | Password (`.env`) |
 | --- | --- |

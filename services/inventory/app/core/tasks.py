@@ -1,5 +1,9 @@
 """Platform maintenance for inventory's consumer (PLT-17): shared by both
-consuming entities, so it lives in ``core`` (ARC-D27)."""
+consuming entities, so it lives in ``core`` (ARC-D27).
+
+Started by Beat entry ``sweep-processed-events`` (app/core/celery_app.py, daily 03:00);
+deletes ``processed_events`` rows older than 30 days via
+``smartretail_common.events.dedupe.sweep``."""
 
 from app.core.celery_app import app
 from app.core.config import get_settings

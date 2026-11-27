@@ -7,6 +7,14 @@
   tables (I2), the history row (S7) and the outbox rows (B11), committed
   together. A change already in effect is a no-op, so a retried activity
   never fails on its own earlier success.
+
+Who calls it: routes.py through the ``order_repo`` factory (dependencies.py);
+the workflow's activities through ``OrderActivities._orders``
+(workflows/activities.py), which opens a fresh session per call; and
+``ShipmentRepo`` (shipment_repo.py) for carrier updates. Each public method
+commits its own work. Events are only outbox rows (events.py); outbox-relay
+publishes them after the commit. Walkthrough: docs/order-flow-walkthrough.md
+§3-§7 (place), §10 (advance from activities), §12 (cancellation).
 """
 
 import logging
@@ -65,7 +73,12 @@ CARRIER_STATUSES = frozenset(
 
 
 class OrderWorkflows(Protocol):
-    """The orchestrator, as the repo needs it. ``workflows/client.py`` beside it is Temporal's."""
+    """The orchestrator, as the repo needs it. ``workflows/client.py`` beside it is Temporal's.
+
+    A Protocol: Ctrl-click on ``workflows.start`` lands on the ``...`` stubs
+    below. The real object is ``TemporalOrderWorkflows`` (workflows/client.py),
+    built in main.py and handed out by dependencies.py ``order_workflows``.
+    """
 
     async def start(
         self,
@@ -164,10 +177,13 @@ class OrderRepo:
         workflows: OrderWorkflows,
     ) -> Placement:
         customer_id = uuid.UUID(principal.subject)
+        # T1: claim the key and commit at once. A repeat of the key is answered
+        # here (replay, 409 or 422), before any other work. Walkthrough §4.
         stored = await idempotency.claim(customer_id, key, request_hash)
         if stored is not None:
             return Placement(stored, replayed=True)
 
+        # The catalog call runs with no transaction open. Walkthrough §5.
         try:
             snapshot.check_shape(
                 checkout.lines,
@@ -186,6 +202,8 @@ class OrderRepo:
             await idempotency.release(customer_id, key)
             raise
 
+        # T2: order, items, history row, outbox row (order.created) and the
+        # completed key with its stored 202, in one commit. Walkthrough §6.
         try:
             order = await self._persist(customer_id, checkout, lines)
             reply = StoredReply(202, accepted_body(order))
@@ -195,6 +213,13 @@ class OrderRepo:
             await idempotency.release(customer_id, key)
             raise
 
+        # Start only after T2 committed: the first activity loads the order by
+        # id, so it must already exist. A database and Temporal cannot commit
+        # together, so the failure we allow is "order without a workflow". It is
+        # visible (pending, no run id) and repaired by resume_unstarted_orders;
+        # the fixed id order-{id} with REJECT_DUPLICATE makes a second start
+        # harmless. Ctrl-click on start goes to the Temporal client, not the
+        # saga: see workflows/client.py. Walkthrough §7, §8.
         try:
             run_id = await workflows.start(
                 order_id=order.id,
@@ -207,6 +232,7 @@ class OrderRepo:
             # order stays pending with no run id until its workflow is started.
             logger.warning("order workflow not started", extra={"order_id": str(order.id)})
         else:
+            # T3: record the run id. A null run id is what the resume job looks for.
             await self.session.execute(
                 update(Order).where(Order.id == order.id).values(workflow_run_id=run_id)
             )
@@ -267,6 +293,8 @@ class OrderRepo:
                 correlation_id=get_request_id(),
             )
         )
+        # The event is a row in this same transaction, not a Kafka call:
+        # outbox-relay publishes it after the commit. Walkthrough §13.
         events.created(self.session, order, items, get_request_id())
         await self.session.flush()
         return order
@@ -274,13 +302,23 @@ class OrderRepo:
     # --- the single writer ---------------------------------------------------
 
     async def advance(self, order_id: uuid.UUID, change: Change) -> Order:
+        # Callers: activities.set_order_status / charge_payment / create_shipment,
+        # record_refund below, and ShipmentRepo.apply_carrier_update.
+        # SELECT ... FOR UPDATE on the order row: the workflow and the carrier
+        # route can write the same order at once; the second waits here and then
+        # sees the first one's result. The lock is held until the commit below.
         order = await self._lock(order_id)
+        # No caller sets expected_version today, so this check never fires.
         if change.expected_version is not None and order.version != change.expected_version:
             raise VersionConflict(order.version)
 
         previous_status = order.status
         previous_shipment = order.shipment_status
         status = payment = shipment = None
+        # Each field moves only along an edge of its table in state_machine.py;
+        # transition() raises IllegalTransition (409) otherwise. In an activity
+        # that is a non-retryable failure (smartretail_common/temporal.py
+        # as_activity_errors), so the workflow compensates instead of retrying.
         if change.status is not None and change.status != order.status:
             status = transition(ORDER_TRANSITIONS, "status", order.status, change.status)
         if change.payment is not None and change.payment != order.payment_status:
@@ -335,6 +373,9 @@ class OrderRepo:
         await self._write_events(
             order, change, status, payment, shipment, previous_shipment, correlation_id
         )
+        # One commit: the order row, its history row and its outbox rows land
+        # together or not at all, so no event is published for a change that
+        # was rolled back, and no change is made without its event.
         await self.session.commit()
         return order
 
@@ -348,6 +389,9 @@ class OrderRepo:
         previous_shipment: ShipmentStatus | str,
         correlation_id: str | None,
     ) -> None:
+        # Which change writes which event. events.write only adds an outbox row
+        # (smartretail_common/outbox.py write_outbox); outbox-relay publishes it
+        # to smartretail.<event_type> after the commit. Consumers: see events.py.
         happened: list[OrderEvent] = []
         if payment == PaymentStatus.SUCCEEDED:
             happened.append(OrderEvent.PAYMENT_SUCCEEDED)
@@ -386,6 +430,8 @@ class OrderRepo:
             )
 
     # --- what the workflow's activities need ----------------------------------
+
+    # Called only from workflows/activities.py, each on its own session.
 
     async def for_workflow(self, order_id: uuid.UUID) -> Order:
         """The order with its lines: what reserve, charge and ship read."""
@@ -429,11 +475,22 @@ class OrderRepo:
         reason: str | None,
         workflows: OrderWorkflows,
     ) -> Order:
-        """Decides synchronously where it can; the cancellation itself is the workflow's."""
+        """Decides synchronously where it can; the cancellation itself is the workflow's.
+
+        Both Temporal calls go to workflows/client.py: ``state`` is the
+        ``get_state`` query (answered by ``OrderWorkflow.get_state``), and
+        ``request_cancellation`` is the signal handled by
+        ``OrderWorkflow.request_cancellation``, which checks the stage again: the
+        saga may pass the cancellable point between the query and the signal,
+        and then the signal is ignored. Walkthrough: docs/order-flow-walkthrough.md §12.
+        """
         order = await self._visible(principal, order_id)
         if order.status in TERMINAL_ORDER_STATES:
             raise OrderTerminal(f"The order is {order.status}")
         assert order.workflow_id is not None
+        # An order whose workflow has not started yet (Temporal was down at
+        # checkout) also lands in this except: 503 until resume_unstarted_orders
+        # starts it.
         try:
             state = await workflows.state(order.workflow_id)
         except Exception as exc:

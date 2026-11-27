@@ -1,4 +1,20 @@
-"""``/api/v1/assistant/generate*``, ``/generations*``, ``/usage*`` (§3.1.2.1, §3.1.2.2)."""
+"""``/api/v1/assistant/generate*``, ``/generations*``, ``/usage*`` (§3.1.2.1, §3.1.2.2).
+
+Mounted by app/router.py under ``/api/v1/assistant``; the gateway forwards here.
+Where the work continues:
+
+* ``/generate`` (SSE) and ``/generate/sync``: ``request.app.state.generator`` is
+  generations/service.py ``Generator`` (built in main.py); ``Generator.run`` calls
+  the LLM and then ``GenerationRepo.insert`` (row, budget charge, outbox row).
+* ``/generate/bulk``: commits a job row, then ``request.app.state.enqueue`` (core/
+  celery_app.py ``enqueue``, ``send_task`` by name) sends ``GENERATE_BULK``. It runs
+  in ``assistant-celery``: generations/tasks/bulk.py ``generate_bulk_content`` →
+  bulk_repo.py ``run_bulk_job``. Walkthrough:
+  docs/walkthroughs/05-assistant-and-events.md §A4.
+* Ownership: repo.py ``owned_product`` → core/clients/catalog.py ``get_product``
+  with the merchant's own token (catalog products/routes.py ``get_product`` →
+  ``ProductRepo.get``).
+"""
 
 import asyncio
 import uuid
@@ -82,7 +98,10 @@ async def _prepare(
     catalog: CatalogClient,
     settings: Settings,
 ) -> ProductSnapshot:
-    """Budget, then ownership (with the merchant's own token), then the snapshot."""
+    """Budget, then ownership (with the merchant's own token), then the snapshot.
+
+    The rollback ends the read transaction before the stream starts: the
+    generation is written later by ``Generator.run`` in its own session."""
     merchant_id = principal.merchant_id or principal.subject
     await BudgetRepo(session, settings).check(f"user:{principal.subject}")
     product = await owned_product(catalog, body.product_id, merchant_id, bearer(request) or "")
@@ -185,6 +204,8 @@ async def generate_bulk(
     key = idempotency_key.strip()
     digest = request_hash(body.model_dump(mode="json"))
     repo = BulkJobRepo(session)
+    # Same key + same body returns the existing job (no new work); same key +
+    # different body is 409 (bulk_repo.py BulkJobRepo.replay).
     job = await repo.replay(merchant_id, key, digest)
     created = False
     if job is None:
@@ -202,8 +223,13 @@ async def generate_bulk(
             for p in products
         ]
         await session.rollback()
+        # create() commits; a concurrent insert with the same key loses on the
+        # unique (merchant_id, idempotency_key) and gets the winner's job, created=False.
         job, created = await repo.create(merchant_id, key, digest, body.params(), snapshots)
         if created:
+            # Commit first, then enqueue: the worker must find the job row. Known gap:
+            # if this send_task fails, the job stays queued and nothing re-enqueues it.
+            # Walkthrough: docs/walkthroughs/05-assistant-and-events.md §C.
             request.app.state.enqueue(GENERATE_BULK, str(job.id))
     location = f"/api/v1/assistant/generate/jobs/{job.id}"
     return JSONResponse(

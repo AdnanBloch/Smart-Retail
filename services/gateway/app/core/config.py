@@ -1,3 +1,17 @@
+"""gateway settings: one ``GatewaySettings`` object per process.
+
+Values come from environment variables (pydantic-settings, case-insensitive;
+docker-compose.yml sets them). Shared fields (JWT, log level) come from
+``BaseServiceSettings`` in ``smartretail_common.config``; the gateway has no
+database. ``_no_wildcard`` fails start-up on a ``*`` CORS origin.
+
+Who reads them: main.py ``create_application`` (via ``get_settings``) builds
+the route table and upstream clients (``upstreams``), the JWT verifier, the
+rate limiter (app/core/ratelimit.py ``RateLimiter``, limits from ``rl_*``)
+and CORS, and stores the object on ``app.state.settings``, where
+app/proxy/routes.py reads the body limits and timeouts.
+"""
+
 from functools import lru_cache
 
 from pydantic import field_validator
@@ -60,6 +74,8 @@ class GatewaySettings(BaseServiceSettings):
     def cors_origins(self) -> frozenset[str]:
         return frozenset(o.strip() for o in self.gateway_cors_allow_origins.split(",") if o.strip())
 
+    # The names here are the upstream names in app/proxy/routing.py ROUTES; main.py builds
+    # one pooled client per name. An empty URL leaves that upstream answering 503.
     @property
     def upstreams(self) -> dict[str, str]:
         return {

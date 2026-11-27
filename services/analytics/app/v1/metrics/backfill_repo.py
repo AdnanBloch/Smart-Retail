@@ -6,6 +6,12 @@ transaction shape as the live consumer, under its own dedupe group
 once, and the live consumer's effects are never repeated. Reach is
 ``RAW_EVENTS_TTL_DAYS``. ``until`` defaults to the start of the run, so events
 arriving after the projection goes live are not applied twice.
+
+Called only by the CLI (app/v1/metrics/cli ``run``, ``make analytics-backfill``).
+Each envelope goes through ``MongoDedupeStore.run`` (consumers/dedupe.py, with
+``record_raw=False``) and ``rollup_handler`` (consumers/__init__.py), which runs
+the ``PROJECTIONS`` formula from rollups.py and writes with models.py
+``execute``. Walkthrough: docs/walkthroughs/04-after-the-order.md §4.
 """
 
 from dataclasses import dataclass

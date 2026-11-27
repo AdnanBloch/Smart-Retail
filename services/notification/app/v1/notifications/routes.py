@@ -4,6 +4,14 @@ Literal segments are declared before ``/{id}``. Every route but ``/admin`` is
 the caller's own ``in_app`` rows (NTF-2, I7), never scope- or cursor-filtered
 (I6). Mark-read and read-all publish an ``unread_count`` message so every
 device's badge moves (NTF-11).
+
+Called by the browser through the gateway (prefix set in app/router.py). The
+``Depends`` factories: ``notification_repo`` / ``delivery_report_repo`` in
+notifications/dependencies.py (one session per request, from
+``app.state.db``); ``current_principal`` / ``require_admin`` in
+core/dependencies.py. The work is in repo.py ``NotificationRepo`` and
+delivery_report_repo.py ``DeliveryReportRepo``; both commit inside the repo
+method, so the Redis publish below always follows a committed change.
 """
 
 import time
@@ -53,6 +61,8 @@ def _user(principal: Principal) -> uuid.UUID:
     return uuid.UUID(principal.subject)
 
 
+# Best effort (stream/fanout.py ``publish`` swallows Redis errors): every open stream of
+# this user, on any replica, gets an ``unread_count`` frame via FanoutHub.
 async def _publish_unread(request: Request, repo: NotificationRepo, user_id: uuid.UUID) -> None:
     count = await repo.unread_count(user_id)
     await publish(request.app.state.redis, user_id, unread_count_message(count))
@@ -127,6 +137,8 @@ async def ack(
     user_id = _user(principal)
     window = int(time.time()) // ACK_WINDOW_SECONDS
     key = f"rl:notif-ack:{user_id}:{body.client_id}:{window}"
+    # Fixed one-minute window per (user, device) in Redis; fails open if Redis is down
+    # (smartretail_common/redis.py allow).
     if not await allow(
         request.app.state.redis, key, settings.ack_rate_limit_per_minute, ACK_WINDOW_SECONDS
     ):

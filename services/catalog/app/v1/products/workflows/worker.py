@@ -4,6 +4,14 @@ Run as ``python -m app.v1.products.workflows.worker`` from the catalog image. On
 per owning service (decision PLT-D13a, answering RFC 0001 Q-PLT-1): the
 activities run catalog's code with catalog's database role only (PLT-1), and
 each service's ``app`` package stays importable on its own.
+
+The workflow (publishing.py) is started from the API by workflows/client.py
+TemporalPublishStarter. This process polls the ``catalog-publishing`` queue and
+runs both the workflow code and the activities (activities.py). Here the
+Protocol-typed dependencies get their real classes: MinioStorage,
+InventoryClient (service token for scope inventory:internal from identity) and,
+when CATALOG_MEDIA_VIA_CELERY is true (compose default), CeleryMediaJobs.
+Walkthrough: docs/walkthroughs/02-product-publishing.md §3.
 """
 
 import asyncio
@@ -66,7 +74,11 @@ async def run(settings: Settings) -> None:
 
 
 def media_jobs(settings: Settings) -> MediaJobs | None:
-    """The Celery runner when the events profile is up (CATALOG_MEDIA_VIA_CELERY)."""
+    """The Celery runner when the events profile is up (CATALOG_MEDIA_VIA_CELERY).
+
+    ``None`` makes PublishingActivities fall back to InlineMediaJobs (same
+    process). With Celery, the job runs in catalog-celery: media/tasks/jobs.py.
+    """
     if not settings.catalog_media_via_celery:
         return None
     from app.core.celery_app import app as celery_app

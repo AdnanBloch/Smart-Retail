@@ -1,4 +1,8 @@
-"""chat/ Celery task: ``sweep_anonymous_conversations`` (hourly, Q5 (0005))."""
+"""chat/ Celery task: ``sweep_anonymous_conversations`` (hourly, Q5 (0005)).
+
+Scheduled by Beat (core/celery_app.py ``beat_schedule``), runs in
+``assistant-celery``; the work is chat/repo.py ``sweep_anonymous``.
+"""
 
 from app.core.celery_app import TASK_PREFIX, app
 from app.core.config import get_settings

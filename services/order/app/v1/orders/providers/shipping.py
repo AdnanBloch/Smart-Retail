@@ -1,4 +1,15 @@
-"""``ShippingProvider`` and its deterministic fake (A9, B10)."""
+"""``ShippingProvider`` and its deterministic fake (A9, B10).
+
+Called by ``OrderActivities.create_shipment`` (workflows/activities.py) through
+the ``ShippingProvider`` Protocol; the real object is ``FakeShippingProvider``,
+built in workflows/worker.py ``run``. Postcode ``00000`` → ``AddressRejected``
+(non-retryable), ``99999`` → sleeps past the activity timeout (config.py
+``fake_shipping_*``).
+
+Its dedupe dict is per process, unlike the payment fake's shared store. A retry
+on another replica still gets the same reference and tracking number, because
+both are derived from the idempotency key ``order-{id}:shipment``.
+"""
 
 import asyncio
 import hashlib

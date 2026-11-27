@@ -1,6 +1,11 @@
 """Cross-entity FastAPI dependencies: app state, role guards, client address.
 
 Each entity's ``dependencies.py`` builds its repos from these.
+
+The getters only read ``request.app.state``; the objects are built once in
+main.py ``create_application``. ``require_admin`` / ``require_merchant`` /
+``current_principal`` come from ``smartretail_common.auth``: they verify the
+bearer token with ``app.state.verifier`` (a ``JwtVerifier``) and check the role.
 """
 
 from fastapi import Request

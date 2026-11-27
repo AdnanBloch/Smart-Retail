@@ -2,6 +2,9 @@
 
 Deletes cursors idle for 90 days, then enforces 20 per user by
 ``last_seen_at``, so a client rotating its id cannot grow the table.
+
+Started by Beat by name (``sweep-stale-stream-cursors`` in core/celery_app.py);
+the queries are stream/cursor_repo.py ``CursorRepo.sweep``.
 """
 
 from app.core.celery_app import SWEEP_CURSORS_TASK, app

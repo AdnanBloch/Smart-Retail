@@ -3,6 +3,9 @@
 Aggregate and Kafka key are the user id (C3). ``client_id`` is the
 registering device's ``X-Client-Id`` (C21), so the welcome notification can
 prefer the device that registered.
+
+Called by app/v1/auth/registration_repo.py ``RegistrationRepo.register``,
+inside its transaction.
 """
 
 import uuid
@@ -22,6 +25,9 @@ def user_registered(
     session: AsyncSession, user: User, *, client_id: str | None = None
 ) -> uuid.UUID:
     registered_at = user.created_at or datetime.now(UTC)
+    # Only adds a row to this transaction. outbox-relay publishes it after the commit; consumers:
+    # notification (record handler) and analytics (rollups LIVE). Walkthrough:
+    # docs/walkthroughs/01-gateway-and-identity.md §2.
     return write_outbox(
         session,
         event_type=USER_REGISTERED,

@@ -2,6 +2,9 @@
 
 Nodes read only the state and the dependencies passed in the run config, and
 return the keys they change — so each is testable with a constructed state.
+
+``AgentDeps`` is built per turn in chat/agent/turn.py ``ChatTurn._plan`` and
+reaches the nodes through the run config (graph.py ``deps_of``).
 """
 
 from dataclasses import dataclass, field

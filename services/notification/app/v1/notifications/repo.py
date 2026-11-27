@@ -3,6 +3,11 @@ the admin view, and the after-commit re-read (RFC 0007 §3.1.2.1).
 
 Every user-facing query is ``channel = 'in_app'`` (NTF-2) and keyed by the
 caller's ``user_id`` (I7). Nothing here is scope- or cursor-filtered (I6).
+
+Callers: notifications/routes.py (via ``Depends(notification_repo)``),
+consumers/after_commit.py (``by_event``, ``unread_count``) and
+stream/catchup.py ``open_stream`` (``unread_count``, ``max_seq``). Write
+methods commit themselves; the routes publish the new unread count afterwards.
 """
 
 import uuid

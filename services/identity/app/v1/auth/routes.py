@@ -1,4 +1,18 @@
-"""``/api/v1/auth``: registration, login, refresh, logout, JWKS (RFC 0003 §3.1.2)."""
+"""``/api/v1/auth``: registration, login, refresh, logout, JWKS (RFC 0003 §3.1.2).
+
+Each route only shapes HTTP; the work is in the repo its ``Depends(...)``
+factory (app/v1/auth/dependencies.py) builds:
+
+* ``register`` → registration_repo.py ``RegistrationRepo.register``
+* ``login`` → authentication_repo.py ``AuthenticationRepo.login``
+* ``refresh``, ``logout`` → session_repo.py ``SessionRepo``
+* ``service_token`` → client_credentials_repo.py ``ClientCredentialsRepo.issue``
+* ``jwks`` → the in-memory ``KeyRing`` (app/core/security.py)
+
+Users reach these through the gateway, except ``/token``, which only internal
+workers call directly. Walkthrough: docs/walkthroughs/01-gateway-and-identity.md
+§2-§4.
+"""
 
 import json
 import uuid

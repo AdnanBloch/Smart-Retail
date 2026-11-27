@@ -11,6 +11,12 @@ window exactly as wide as burst traffic. The database arbitrates:
 
 Business rejections after the claim are completed and replayed like a success;
 dependency failures release the claim so a retry can proceed.
+
+Called only by ``OrderRepo.place`` (repo.py), with the same session: FastAPI
+caches ``get_db`` per request, so the ``order_repo`` and ``idempotency_repo``
+factories share one session. That is how ``complete`` joins the order's own
+transaction (T2). The key itself comes from the client's ``Idempotency-Key``
+header. Walkthrough: docs/order-flow-walkthrough.md §1, §4.
 """
 
 import uuid
@@ -70,6 +76,9 @@ class IdempotencyRepo:
             .on_conflict_do_nothing(index_elements=["user_id", "key"])
             .returning(IdempotencyKey.key)
         )
+        # Committed at once, in its own transaction: a duplicate request sees the
+        # claim at once (409) instead of waiting on this row's lock, and no lock
+        # or connection is held during the catalog call. Walkthrough §4.
         await self.session.commit()
         if claimed is not None:
             return None
@@ -149,7 +158,11 @@ class IdempotencyRepo:
         )
 
     async def release(self, user_id: uuid.UUID, key: str) -> None:
-        """A dependency failed: forget the claim so a retry can proceed."""
+        """A dependency failed: forget the claim so a retry can proceed.
+
+        The rollback first drops whatever the failed step left in the session
+        (for example a half-written T2), then the claim row is deleted.
+        """
         await self.session.rollback()
         await self.session.execute(
             delete(IdempotencyKey).where(

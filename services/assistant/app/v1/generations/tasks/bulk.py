@@ -1,4 +1,10 @@
-"""generations/ Celery task: ``generate_bulk_content(job_id)`` on ``assistant.bulk`` (E12)."""
+"""generations/ Celery task: ``generate_bulk_content(job_id)`` on ``assistant.bulk`` (E12).
+
+Sent by name (``GENERATE_BULK``) from generations/routes.py ``generate_bulk`` via
+core/celery_app.py ``enqueue``; runs in the ``assistant-celery`` container. The
+work is bulk_repo.py ``run_bulk_job``. TASK_DEFAULTS retries transient errors
+(up to 3); a rerun is safe because finished items are skipped.
+"""
 
 import uuid
 

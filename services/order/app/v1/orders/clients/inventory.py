@@ -1,5 +1,22 @@
 """inventory's reservation API, called by the saga's activities with the worker's
-service token (ORD-11). Business outcomes are non-retryable (INV-5)."""
+service token (ORD-11). Business outcomes are non-retryable (INV-5).
+
+Runs only in order-worker: built in workflows/worker.py ``run`` and called from
+``OrderActivities`` (workflows/activities.py). Each method is one HTTP call to
+inventory app/v1/reservations/routes.py, which calls ``ReservationRepo``:
+
+* ``reserve`` → ``POST /internal/v1/inventory/reservations`` → routes ``reserve``
+  → ``ReservationRepo.reserve``
+* ``commit``  → ``POST .../{id}/commit`` → ``ReservationRepo.commit``
+* ``release`` → ``DELETE .../{id}`` → ``ReservationRepo.release``
+* ``reverse`` → ``POST .../{id}/reverse`` → ``ReservationRepo.reverse``
+
+``raise_for_activity`` (smartretail_common/temporal.py) turns a 4xx into a
+non-retryable ``ApplicationError`` whose type is the problem slug (for example
+``insufficient-stock``), which ``OrderWorkflow._fail`` reads; 401 drops the
+cached token and retries; 5xx, 408 and 429 are retried.
+Walkthrough: docs/walkthroughs/03-inventory.md §2.
+"""
 
 import uuid
 
@@ -21,6 +38,9 @@ class InventoryClient:
         response = await self.http.request(
             method,
             f"{self.base_url}{path}",
+            # Service token from identity POST /auth/token (client_credentials_repo.py issue);
+            # inventory accepts it via require_scope('inventory:internal'). Walkthrough:
+            # docs/walkthroughs/01-gateway-and-identity.md §4.
             headers=await self.tokens.headers(),
             **kwargs,  # type: ignore[arg-type]
         )

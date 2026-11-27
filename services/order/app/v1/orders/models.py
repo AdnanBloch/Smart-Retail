@@ -1,5 +1,9 @@
-"""``orders``, ``order_items``, ``order_status_history`` and ``idempotency_keys``
-(RFC 0005 §3.1.3). Persistence only."""
+"""``orders``, ``order_items``, ``order_status_history``, ``idempotency_keys`` and
+``payment_attempts`` (RFC 0005 §3.1.3). Persistence only.
+
+Writers: ``OrderRepo`` (repo.py) for orders, items and history;
+``IdempotencyRepo`` for keys; ``PostgresPaymentStore`` (providers/payment_store.py)
+for payment attempts. The outbox table is common's ``OutboxEvent``."""
 
 import uuid
 from datetime import datetime

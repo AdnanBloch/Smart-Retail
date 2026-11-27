@@ -1,6 +1,7 @@
 """``GET inventory /api/v1/inventory/{variant_id}``: live availability (D9, R5).
 
-Public and cached for 10 s by inventory. A 404 means the variant has no stock
+Public and not cached: inventory stock/routes.py ``get_stock`` → ``StockRepo.get``
+reads the row on every call. A 404 means the variant has no stock
 row (not purchasable). Anything else that is not an answer raises
 :class:`InventoryUnavailable`, which hydration turns into ``in_stock: null``.
 """

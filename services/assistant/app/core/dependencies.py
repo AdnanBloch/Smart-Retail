@@ -1,6 +1,11 @@
 """Cross-entity FastAPI dependencies: role guards, settings and shared clients.
 
 Each entity's ``dependencies.py`` builds its repos.
+
+Used as ``Depends(...)`` by every routes.py. The ``get_*`` functions only read
+``request.app.state``; the objects there are built in main.py
+``create_application``. ``require_roles`` / ``optional_principal`` come from
+smartretail_common/auth.py and check the JWT locally (no call to identity).
 """
 
 import hashlib

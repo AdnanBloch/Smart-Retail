@@ -22,6 +22,25 @@ Failures in step 2 are classified, not counted blindly:
 * Anything else: roll back and retry with exponential backoff, at most
   ``max_attempts`` (3) in all, then dead-letter with the error in ``dlq.*``
   headers and commit, so one bad message cannot stop its partition.
+
+WHO USES IT: every Kafka consumer process. Each one builds an
+``EventConsumer`` with its own group and handler dict:
+
+* inventory     app/core/consumer.py ``build``                   group inventory
+                (container inventory-consumer)
+* notification  app/core/consumer.py ``build``                   group notification
+                (container notification-consumer; the only one with ``after_commit``)
+* assistant     app/v1/search/consumers/worker.py ``build``      group assistant-indexer
+                (container indexer-worker)
+* analytics     app/v1/metrics/consumers/__init__.py ``build``   group from settings
+                (container analytics-consumer; Mongo store, ``run_until_signal``)
+
+The first three start through ``serve`` below; analytics wires
+``consumer_runner`` itself in its ``__main__.py`` to run a DLQ observer too.
+The handler for an event is the value under its ``event_type`` in that dict,
+so search the event name in those files to find it.
+Walkthrough: docs/walkthroughs/04-after-the-order.md §1; offset order and
+retry vs DLQ: docs/messaging-and-consistency.md §2.
 """
 
 import asyncio
@@ -85,14 +104,19 @@ class MessageSource(Protocol):
 @dataclass
 class EventConsumer:
     group: str
-    handlers: Mapping[str, Handler]  # event_type → handler
+    # event_type → handler, filled by the service's build() (see the module docstring).
+    handlers: Mapping[str, Handler]
     codec: AvroCodec
     dlq: Publisher
     sessionmaker: async_sessionmaker[AsyncSession] | None = None
-    store: DedupeStore | None = None  # default: PostgresDedupeStore(sessionmaker)
+    # default: PostgresDedupeStore(sessionmaker); analytics passes its MongoDedupeStore
+    # (analytics app/v1/metrics/consumers/dedupe.py).
+    store: DedupeStore | None = None
     max_attempts: int = 3
     retry_base: float = 0.5
     dependency_backoff_max: float = 8.0
+    # Runs after the handler's transaction commits and before the offset commit.
+    # Only notification sets it (notifications/consumers/after_commit.py).
     after_commit: Callable[[Envelope], Awaitable[None]] | None = None
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     counts: dict[Outcome, int] = field(default_factory=lambda: dict.fromkeys(Outcome, 0))
@@ -111,11 +135,18 @@ class EventConsumer:
 
     async def process(self, message: Message, source: MessageSource) -> Outcome:
         """Handles one message end to end, including its offset commit."""
+        # Every outcome (handled, duplicate, ignored, dead-lettered) commits the
+        # offset, and only after _outcome returned. If _outcome raises, the offset
+        # stays uncommitted; run() re-raises, the process exits, and Compose
+        # (restart: on-failure) starts it again, so the message is redelivered.
         outcome = await self._outcome(message)
         await asyncio.to_thread(source.commit, message)
         self.counts[outcome] += 1
         return outcome
 
+    # Every service's consumer runs through here: decode, handler by event_type from the service's
+    # dict, dedupe + handler in one transaction, then the offset. Walkthrough:
+    # docs/walkthroughs/04-after-the-order.md §1.
     async def _outcome(self, message: Message) -> Outcome:
         topic = message.topic() or ""
         try:

@@ -3,6 +3,11 @@
 Windows are composed on read from daily buckets (C9); rankings are computed
 on read. Every merchant-scopable read takes a ``Scope`` and matches on it in
 the query. Money leaves as strings; ratios as 4-decimal strings.
+
+Called by routes.py (built by dependencies.py ``get_repo``). It only reads:
+the documents are written by the analytics consumer (rollups.py formulas via
+consumers/), repaired by reconcile_repo.py, and popularity windows are
+aggregated from ``raw_events`` directly.
 """
 
 from collections import defaultdict

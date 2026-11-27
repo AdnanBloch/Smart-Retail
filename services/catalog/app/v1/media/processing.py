@@ -4,6 +4,9 @@ Pure functions over bytes: no storage, no database. Uploads are checked
 against the declared type, the extension and the magic bytes; derivatives
 are WebP, longest edge per configured size, with EXIF stripped and a pixel
 ceiling that refuses decompression bombs.
+
+Callers: media/repo.py MediaRepo.upload (``check_upload``) and
+tasks/process.py derive_and_store (``derive``, during publishing).
 """
 
 import io

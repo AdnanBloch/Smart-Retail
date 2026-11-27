@@ -1,3 +1,20 @@
+"""catalog settings: one ``Settings`` object per process.
+
+Values come from environment variables (pydantic-settings, case-insensitive;
+docker-compose.yml sets them). Shared fields (JWT, log level,
+``DATABASE_URL`` and pool sizes) come from ``BaseServiceSettings`` and
+``DatabaseSettings`` in ``smartretail_common.config``; a missing
+``DATABASE_URL`` fails start-up.
+
+Who reads them: main.py ``create_application`` (via ``get_settings``) stores
+the object on ``app.state.settings``; per-request code reads it through
+app/core/dependencies.py ``get_settings``. The Temporal worker
+(app/v1/products/workflows/worker.py ``main``) and the media Celery task
+(app/v1/media/tasks/jobs.py) call ``get_settings`` themselves; app/seed.py
+builds its own. The Celery app (app/core/celery_app.py) reads its broker URL
+from the environment directly.
+"""
+
 from functools import lru_cache
 
 from smartretail_common.config import BaseServiceSettings, DatabaseSettings
@@ -14,6 +31,7 @@ class Settings(BaseServiceSettings, DatabaseSettings):
     temporal_namespace: str = "smartretail"
     publish_task_queue: str = "catalog-publishing"
     publish_workflow_execution_timeout_seconds: int = 3600
+    # Must equal PROCESS_MEDIA's maximum_attempts in workflows/publishing.py STEP_OPTIONS.
     publish_media_max_attempts: int = 3
     publish_sync_max_attempts: int = 8
 

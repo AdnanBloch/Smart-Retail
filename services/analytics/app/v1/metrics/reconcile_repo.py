@@ -12,6 +12,10 @@ Scope: only documents the live formulas own — ``orders.<cur>``, ``stockouts``,
 no envelope in ``raw_events`` and backfill-only metrics (``shipments``) have
 no live formula, so both are left alone. ``counters`` and ``product_stats``
 are all-time and are protected by the ANL-1 transaction instead.
+
+Called hourly by Celery Beat: app/core/celery_app.py schedule →
+tasks/maintenance.py ``rebuild_daily_rollups`` → ``rebuild_daily_rollups``
+here. Walkthrough: docs/walkthroughs/04-after-the-order.md §4.
 """
 
 import logging

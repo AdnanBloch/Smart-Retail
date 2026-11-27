@@ -8,6 +8,13 @@ Every setting that makes publishing safe is fixed here, not per service:
 * ``max.in.flight.requests.per.connection=5``: the most that idempotence
   still keeps in order.
 * Keys are the aggregate id (UTF-8), so one aggregate is one partition (C3).
+
+``Publisher`` is a Protocol: Ctrl-click on ``produce`` lands on ``...``. The
+real object is the ``confluent_kafka.Producer`` that ``kafka_producer`` builds;
+tests pass a fake. ``kafka_producer`` is called by events/relay.py ``main``
+(one producer per source database) and, for the DLQ, by events/consumer.py
+``serve`` and analytics app/v1/metrics/consumers/__main__.py.
+scripts/dlq_replay.py reuses ``PRODUCER_CONFIG``.
 """
 
 from collections.abc import Callable

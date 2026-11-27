@@ -1,7 +1,7 @@
 """Money (S2, ORD-4): ``Decimal`` only, quantised to cents with ``ROUND_HALF_EVEN``.
 
 Stored totals are computed here once, from the snapshot, and never recomputed
-from live catalog data (I4).
+from live catalog data (I4). Called by ``OrderRepo._persist`` at checkout.
 """
 
 from collections.abc import Iterable

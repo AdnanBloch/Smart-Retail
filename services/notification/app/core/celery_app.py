@@ -4,6 +4,19 @@ One worker with Beat embedded (PLT-13), on one durable queue,
 ``notification.notifications`` (NTF-D32): dispatch and the sweeps share it.
 The schedule lives here so it is reviewable in one diff. Every task is safe
 to run twice.
+
+Runs as the ``notification-celery`` container. Tasks are found by NAME (the
+constants below), not by import, so Ctrl-click on a name lands here. Where
+each body is (the ``include`` modules):
+
+* DISPATCH_TASK → notifications/tasks/dispatch.py ``dispatch_notification``
+  (enqueued by consumers/after_commit.py ``celery_enqueue`` and by the
+  redispatch sweep);
+* REDISPATCH_TASK → same file, ``redispatch_undispatched_notifications``;
+* SWEEP_DEDUPE_TASK → core/tasks.py ``sweep_processed_events``;
+* SWEEP_CURSORS_TASK → stream/tasks/maintenance.py ``sweep_stale_stream_cursors``.
+
+The Beat entries below trigger the last three by name.
 """
 
 import os

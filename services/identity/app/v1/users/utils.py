@@ -1,4 +1,7 @@
-"""Password policy (RFC 0003 IDN-2): 12-128 characters after NFKC, not the email."""
+"""Password policy (RFC 0003 IDN-2): 12-128 characters after NFKC, not the email.
+
+Called by ``RegistrationRepo.register`` and ``UserRepo.change_password``.
+"""
 
 from app.core.config import Settings
 from app.core.security import normalise_password

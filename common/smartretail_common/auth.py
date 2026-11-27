@@ -3,6 +3,17 @@
 Every service verifies tokens itself (RFC 0000 A5); the gateway's check is an
 early rejection, never the authorisation decision. Ownership and merchant
 scoping are enforced in each service's service layer, not here.
+
+WHERE THE VERIFIER COMES FROM: each service's main.py ``create_application``
+builds ``JwtVerifier.from_settings`` (keys from the mounted PEM and identity's
+``JWKS_URL``, refreshed once at start-up) and stores it on
+``app.state.verifier``. identity builds its own from its key ring. The guards
+below read it from there, so ``Depends(current_principal)`` or
+``Depends(require_roles(...))`` in a route lands here; the service's
+``dependencies.py`` often wraps them (e.g. inventory app/core/dependencies.py
+``require_internal = require_scope("inventory:internal")``). The gateway calls
+``verify`` through app/proxy/auth.py ``enforce_policy``.
+Walkthrough: docs/walkthroughs/01-gateway-and-identity.md §3, §4.
 """
 
 import json

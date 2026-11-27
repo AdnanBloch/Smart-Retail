@@ -1,4 +1,18 @@
-"""ASGI entry point: ``uvicorn --factory main:create_application``."""
+"""ASGI entry point: ``uvicorn --factory main:create_application``.
+
+Runs in the ``order`` container (port 8003); the gateway forwards every
+``/api/v1/orders...`` request here. This process only accepts requests and
+writes rows: the saga runs in ``order-worker`` (app/v1/orders/workflows/worker.py),
+the resume job in ``order-celery`` (app/core/celery_app.py), and events leave
+through ``outbox-relay``.
+
+The ``application.state`` values set below are what the request factories in
+app/v1/orders/dependencies.py and app/core/dependencies.py hand to the routes:
+``state.catalog`` → ``catalog_client``, ``state.workflows`` → ``order_workflows``
+(the concrete class behind ``OrderRepo``'s ``OrderWorkflows`` Protocol),
+``state.db`` → ``get_db``, ``state.settings`` → ``get_settings``, and
+``state.verifier`` is read by ``require_roles`` (smartretail_common/auth.py).
+"""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager

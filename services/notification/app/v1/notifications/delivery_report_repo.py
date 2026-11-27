@@ -4,6 +4,10 @@ Idempotent by construction — first writer wins on ``delivered_at`` (I3), and
 the cursor only moves up through ``greatest()`` with the visibility clamp (I5).
 Foreign and unknown ids are silently ignored: every update is guarded by the
 caller's ``user_id``.
+
+Called by notifications/routes.py ``ack`` (``POST /notifications/ack``, the
+client's delivery report for stream frames). The cursor part is
+stream/cursor_repo.py ``CursorRepo.advance``; one commit covers both.
 """
 
 import uuid

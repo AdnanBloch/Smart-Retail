@@ -9,6 +9,22 @@ the only writer of ``published_at``.
 Importing this module registers the table on the shared ``Base.metadata``,
 so only services that import it (directly or via their ``app/models.py``)
 carry the table in their migrations.
+
+WHO CALLS ``write_outbox`` (always through a small events module, inside the
+repo's transaction):
+
+* identity  app/v1/users/events.py      identity.user.registered
+* catalog   app/v1/products/events.py   catalog.product.published / updated / unpublished
+* order     app/v1/orders/events.py     order.created / confirmed / failed / cancelled,
+                                        payment.succeeded / failed, shipment.status_changed
+* inventory app/v1/stock/events.py      inventory.reserved / released / stockout
+* assistant app/core/events.py          assistant.interaction
+
+WHAT HAPPENS NEXT: nothing until the caller commits. Then events/relay.py
+``OutboxRelay.run_once`` (the ``outbox-relay`` container) publishes the row to
+topic ``smartretail.<event_type>``. Consumers are found by searching the event
+name in each service's handler dict (``build`` in app/core/consumer.py or
+the consumers package).
 """
 
 import uuid
@@ -78,6 +94,9 @@ END $$;
 """
 
 
+# Adds a row and validates it against the Avro schema; sends nothing. outbox-relay (events/relay.py
+# run_once) publishes after the commit. Walkthrough: docs/walkthroughs/05-assistant-and-events.md
+# §B.
 def write_outbox(
     session: AsyncSession,
     *,

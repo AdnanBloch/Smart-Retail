@@ -5,6 +5,11 @@ One worker with Beat embedded (PLT-13) on the durable queue
 its own worker because every service's package is named ``app``). The one
 scheduled task, ``rebuild_daily_rollups``, replaces documents rather than
 incrementing them, so it is safe to run twice or on two workers.
+
+Runs in the ``analytics-celery`` container. The Beat entry names the task by
+string: its body is app/v1/metrics/tasks/maintenance.py
+``rebuild_daily_rollups``, which calls
+app/v1/metrics/reconcile_repo.py ``rebuild_daily_rollups``.
 """
 
 import os

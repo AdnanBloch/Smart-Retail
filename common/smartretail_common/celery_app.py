@@ -16,6 +16,18 @@ The execution defaults are the platform's, not each service's:
 * One durable queue per service workload, ``<service>.<queue>`` — every
   service's package is named ``app``, so one worker cannot import two
   services' tasks, and each service runs its own worker (PLT-D36).
+
+WHO USES IT: each service's app/core/celery_app.py calls ``make_celery``
+(catalog queue ``catalog.media``; inventory, order and analytics
+``*.maintenance``; notification ``notification.notifications``; assistant
+``assistant.bulk``). Its ``*-celery`` container runs that app with ``-Q`` on
+the same queue; all but catalog-celery also run ``-B`` (Beat) for scheduled
+sweeps. A task is
+reached by name (``send_task("smartretail.<service>.x")`` or a Beat entry):
+the code is the function with that ``@app.task(name=...)`` in the service's
+``tasks`` modules. Task bodies are async and run through ``run_async``.
+Walkthrough: docs/walkthroughs/README.md, indirection 6;
+docs/messaging-and-consistency.md §5.2.
 """
 
 import asyncio

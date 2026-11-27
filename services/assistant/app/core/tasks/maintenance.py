@@ -1,4 +1,8 @@
-"""Retention on the shared ``processed_events`` table (PLT-17), which no entity owns (AST-D29)."""
+"""Retention on the shared ``processed_events`` table (PLT-17), which no entity owns (AST-D29).
+
+Scheduled daily by Beat (core/celery_app.py ``beat_schedule``), runs in
+``assistant-celery``; the delete is smartretail_common/events/dedupe.py ``sweep``.
+"""
 
 from app.core.celery_app import TASK_PREFIX, app
 from app.core.config import get_settings

@@ -2,6 +2,11 @@
 
 Only the mechanics live here; every key is named by its owning service
 (R8), as RFC 0001 §3.1.3.2 tabulates. ``redis`` is the ``redis`` extra.
+
+WHO USES IT: notification only. main.py and core/consumer.py call
+``create_redis``; notifications/routes.py calls ``allow`` for the ack rate
+limit. The gateway's rate limiter is its own (gateway app/core/ratelimit.py),
+not ``allow``.
 """
 
 import logging

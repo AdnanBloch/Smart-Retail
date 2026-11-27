@@ -1,4 +1,9 @@
-"""Builds the auth repos for a request."""
+"""Builds the auth repos for a request.
+
+These factories are what ``Depends(...)`` in app/v1/auth/routes.py runs. The
+session comes from ``get_db``; settings, hasher and key ring come from
+``app.state``, set in main.py ``create_application``.
+"""
 
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession

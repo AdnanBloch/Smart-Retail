@@ -9,6 +9,13 @@ Safe to run twice and alongside a slow checkout: the workflow id is
 ``order-{order_id}`` with ``REJECT_DUPLICATE``, so a second start fails with
 ``WorkflowAlreadyStartedError``, which is success — the run id is read back
 and recorded. The run id is only ever written where it is still null.
+
+Who runs it: Celery Beat, from the ``resume-unstarted-orders`` entry in
+app/core/celery_app.py (by task name, every 60 s), inside the ``order-celery``
+container (worker with Beat embedded, queue ``order.maintenance``). The chain
+is ``resume_unstarted_orders`` → ``resume`` → ``resume_unstarted``, which calls
+``TemporalOrderWorkflows.start`` (workflows/client.py), the same start that
+checkout uses. Walkthrough: docs/order-flow-walkthrough.md §7.
 """
 
 import logging
@@ -34,6 +41,8 @@ GRACE = timedelta(seconds=30)  # longer than any checkout's own start attempt
 BATCH = 100
 
 
+# A Protocol so tests can pass a fake; the real object is TemporalOrderWorkflows,
+# built in resume() below.
 class StartableWorkflows(Protocol):
     async def start(
         self,

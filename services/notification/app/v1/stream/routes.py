@@ -4,6 +4,21 @@ Every refusal happens before the response starts, so it is a problem detail:
 ``401`` bad ticket, ``429`` a fourth stream, ``503`` Redis or the database
 down. Order on open: redeem → claim a slot → ``SUBSCRIBE`` → cursor and
 catch-up (subscribe *before* catch-up, NTF-10) → stream.
+
+Called by the browser through the gateway: first ``POST /stream-ticket`` with
+its bearer token, then ``EventSource(GET /stream?ticket=...)``. Where each
+step is:
+
+* redeem: tickets.py ``redeem`` (Redis ``GETDEL``, so the ticket is spent even
+  if a later check refuses the stream);
+* slot: connection.py ``claim_slot`` / ``release_slot``;
+* subscribe: ``app.state.hub`` is the process's one ``FanoutHub``
+  (fanout.py), built in main.py;
+* catch-up: catchup.py ``open_stream`` (cursor, hello, missed rows);
+* live loop: connection.py ``events``. Live messages are PUBLISHed by
+  notifications/consumers/after_commit.py (new rows, from the consumer
+  process) and notifications/routes.py (unread count after mark-read).
+Walkthrough: docs/walkthroughs/04-after-the-order.md §3.
 """
 
 import logging
@@ -122,6 +137,7 @@ async def stream(
                 retry_ms=retry_ms,
             )
     except BaseException:
+        # Refused before the response started: give back the slot and the subscription.
         if subscribed:
             await hub.unsubscribe(user_id, connection)
         await release_slot(redis, user_id)
@@ -134,6 +150,7 @@ async def stream(
     async def heartbeat() -> None:
         await redis.expire(conns_key(user_id), settings.stream_conn_count_ttl_seconds)
 
+    # Called from connection.py ``events``' finally block when the stream ends.
     async def cleanup() -> None:
         await hub.unsubscribe(user_id, connection)
         await release_slot(redis, user_id)

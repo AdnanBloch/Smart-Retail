@@ -3,6 +3,13 @@
 Used by ``/search/*`` and by the chat agent's retrieve node, so a product
 the chat cites passed the same visibility and hydration rules as one search
 shows.
+
+Built per request by dependencies.py ``search_service``; chat builds one in
+chat/agent/turn.py ``ChatTurn._plan``. The chat graph calls ``self.repo.search``
+and ``hydrate`` directly (chat/agent/graph.py ``retrieve`` / ``hydrate``), so a
+chat turn writes no ``query_log`` row. Next: repo.py ``SearchRepo`` (SQL) and
+hydration.py ``Hydrator`` (HTTP to catalog and inventory).
+Walkthrough: docs/walkthroughs/05-assistant-and-events.md §A2.
 """
 
 import time
@@ -75,6 +82,8 @@ class SearchService:
         for hit in hits:
             facts = live[hit.product_id]
             if facts.removed:
+                # Fail closed: catalog says 404, so de-index now, in this
+                # session; the caller's commit makes it stick.
                 await self.indexing.mark_removed(hit.product_id, "catalog: not visible")
                 continue
             results.append(Result(hit, facts))

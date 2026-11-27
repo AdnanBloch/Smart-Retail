@@ -6,6 +6,21 @@ unread count (NTF-11), and for each ``email``/``sms`` row enqueues
 ``dispatch_notification``. Every failure is logged and swallowed: the rows
 are durable, a missed publish is replayed on the next connect (C16, C18) and
 a missed enqueue is recovered by the redispatch sweep (NTF-6).
+
+WHO CALLS IT: core/consumer.py ``build`` creates ``run`` and passes it to
+``EventConsumer(after_commit=...)``; ``EventConsumer._outcome`` awaits it only
+when the handler's transaction committed (outcome HANDLED). A duplicate does
+not reach it, so a crash between commit and this step loses the push and the
+enqueue for good; the stream catch-up and the redispatch sweep cover that.
+
+WHERE IT GOES NEXT:
+* in_app → stream/fanout.py ``publish`` (Redis ``nt:user:{id}``) → in every
+  HTTP replica with a stream open for that user, ``FanoutHub._route`` →
+  stream/connection.py ``Connection.offer`` → ``events`` yields the SSE frame.
+* email/sms → ``celery_enqueue`` → notifications/tasks/dispatch.py
+  ``dispatch_notification`` (notification-celery) → dispatch_repo.py
+  ``DispatchRepo.dispatch_once`` → the adapter (adapters/email_log.py).
+Walkthrough: docs/walkthroughs/04-after-the-order.md §3.
 """
 
 import asyncio
@@ -35,6 +50,9 @@ async def celery_enqueue(notification_id: uuid.UUID) -> None:
     from app.core.celery_app import DISPATCH_TASK
     from app.core.celery_app import app as celery_app
 
+    # Enqueued by task name, so Ctrl-click will not reach it: the body is tasks/dispatch.py
+    # dispatch_notification, in notification-celery. Walkthrough: docs/walkthroughs/04-after-the-
+    # order.md §3.
     await asyncio.to_thread(celery_app.send_task, DISPATCH_TASK, args=[str(notification_id)])
 
 

@@ -3,6 +3,22 @@
 State-carrying: each payload holds the product's full public state, so every
 consumer acts without calling back into catalog. Aggregate and Kafka key are
 the product id (C3). Changes to a product that is not published emit nothing.
+
+``write_outbox`` only adds a row to the caller's transaction; nothing is sent
+here. outbox-relay publishes it to Kafka after the commit. Callers and consumers:
+
+* ``published`` — publishing_repo.py PublishingRepo.complete (the workflow's
+  mark_published). Consumed by inventory (core/consumer.py →
+  stock/consumers/catalog_product_published.py), assistant-indexer
+  (search/consumers/worker.py) and analytics (metrics/rollups.py).
+* ``updated`` — repo.py after_published_change (product, variant and media edits
+  to a published product). Consumed by assistant-indexer; analytics only
+  stores it raw (no rollup).
+* ``unpublished`` — repo.py ProductRepo._transition (leaving ``published``).
+  Consumed by assistant-indexer and analytics.
+
+Walkthrough: docs/walkthroughs/02-product-publishing.md §4; relay:
+docs/walkthroughs/05-assistant-and-events.md §B2.
 """
 
 import uuid

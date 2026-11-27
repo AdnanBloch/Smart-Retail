@@ -2,6 +2,11 @@
 
 Descriptive fields only: live facts (stock, the displayed price) are hydrated
 at read time. Pure — a function of the current rows, overwritten on every run.
+
+Built by publishing_repo.py PublishingRepo.build_search_document (publish step 3)
+and by repo.py after_published_change (edits to a published product). It rides
+in every catalog.product.published / .updated payload (events.py ``state``),
+where assistant's indexer renders it (assistant search/renderer.py).
 """
 
 from datetime import datetime

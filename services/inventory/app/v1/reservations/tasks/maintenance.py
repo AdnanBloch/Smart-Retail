@@ -3,6 +3,11 @@
 The same ``sweep_once`` the in-process sweeper calls. Safe to run twice and
 alongside the in-process loop: every expiry is re-checked under its row
 locks, so a lost race is a no-op.
+
+Sent by Beat entry ``sweep-expired-reservations`` (``app/core/celery_app.py``) by NAME;
+runs in ``inventory-celery`` on queue ``inventory.maintenance``. Each run opens and
+disposes its own Database (no FastAPI app here). Next: ``sweeper.sweep_once`` →
+``ReservationRepo.expire_due``. Walkthrough: docs/walkthroughs/03-inventory.md §3.
 """
 
 from app.core.celery_app import app

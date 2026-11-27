@@ -3,7 +3,7 @@
 from app.core.config import Settings
 from smartretail_common.db import Database, get_session
 
-# Request-scoped session dependency (reads the Database from app.state.db).
+# Request-scoped session dependency (reads the Database from app.state.db, set in main.py).
 get_db = get_session
 
 

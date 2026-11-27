@@ -8,8 +8,10 @@
 #             notification-celery, mongo, analytics, analytics-consumer,
 #             analytics-celery                                            (Milestone 3)
 #   ai        assistant, indexer-worker, assistant-celery                 (Milestone 3)
+#   devtools  kafka-ui, adminer, order-lab — local inspection, `make lab` (opt-in)
 # Host-bound ports, all on 127.0.0.1: gateway 8000, Temporal UI 8080, MinIO
-# console 9001. Everything else is reachable on the Compose network only.
+# console 9001, RabbitMQ UI 15672; with devtools, Kafka UI 8090, Adminer 8091,
+# order lab 8095. Everything else is reachable on the Compose network only.
 
 x-service-env: &service-env
   ENVIRONMENT: ${ENVIRONMENT:-local}
@@ -605,7 +607,8 @@ services:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8005/health/ready', timeout=2).status == 200 else 1)"]
 
   notification-consumer:
-    # Consumer group `notification`: identity.user.registered, order.*, payment.*,
+    # Consumer group `notification`: identity.user.registered, order.confirmed,
+    # order.failed, order.cancelled, payment.succeeded, payment.failed,
     # shipment.status_changed, inventory.stockout (RFC 0007 §3.1.2.4).
     build:
       context: .
@@ -805,6 +808,90 @@ services:
     depends_on:
       rabbitmq:
         condition: service_healthy
+
+  # --- devtools profile: local inspection only, never deployed -------------------
+  # `make lab` starts these on top of a running stack. Walkthrough of what each
+  # one shows: docs/order-flow-walkthrough.md §0.
+
+  kafka-ui:
+    # Browse topics, messages (Avro decoded through the registry) and consumer-group lag.
+    image: provectuslabs/kafka-ui:v0.7.2
+    profiles: [devtools]
+    ports:
+      - "127.0.0.1:${KAFKA_UI_PORT:-8090}:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: smartretail
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_SCHEMAREGISTRY: http://schema-registry:8081
+      DYNAMIC_CONFIG_ENABLED: "false"
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  adminer:
+    # Browse every database: server `postgres`, a service role such as order_role.
+    image: adminer:4.8.1
+    profiles: [devtools]
+    ports:
+      - "127.0.0.1:${ADMINER_PORT:-8091}:8080"
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  order-lab:
+    # Demo shop and per-order step tracer (tools/order_lab/README.md). Runs on the
+    # outbox-relay image, which already has asyncpg, httpx and the Kafka client.
+    build:
+      context: .
+      dockerfile: workers/outbox_relay/Dockerfile
+    profiles: [devtools]
+    working_dir: /repo/tools/order_lab
+    command: ["python", "server.py"]
+    ports:
+      - "127.0.0.1:${ORDER_LAB_PORT:-8095}:8095"
+    environment:
+      GATEWAY_URL: http://gateway:8000
+      # Read-only sessions (default_transaction_read_only) with the services' own roles.
+      ORDER_DSN: postgresql://order_role:${ORDER_DB_PASSWORD:-order_local}@postgres:5432/order_db
+      INVENTORY_DSN: postgresql://inventory_role:${INVENTORY_DB_PASSWORD:-inventory_local}@postgres:5432/inventory_db
+      IDENTITY_DSN: postgresql://identity_role:${IDENTITY_DB_PASSWORD:-identity_local}@postgres:5432/identity_db
+      CATALOG_DSN: postgresql://catalog_role:${CATALOG_DB_PASSWORD:-catalog_local}@postgres:5432/catalog_db
+      NOTIFICATION_DSN: postgresql://notification_role:${NOTIFICATION_DB_PASSWORD:-notification_local}@postgres:5432/notification_db
+      ASSISTANT_DSN: postgresql://assistant_role:${ASSISTANT_DB_PASSWORD:-assistant_local}@postgres:5432/assistant_db
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SCHEMA_REGISTRY_URL: http://schema-registry:8081
+      TEMPORAL_HTTP_URLS: http://temporal:7243,http://temporal-ui:8080
+      TEMPORAL_NAMESPACE: smartretail
+      # The repo's path on the host, for vscode:// links (set by `make lab`).
+      LAB_REPO_ROOT: ${LAB_REPO_ROOT:-}
+      LAB_TEMPORAL_UI: http://localhost:${TEMPORAL_UI_PORT:-8080}
+      LAB_KAFKA_UI: http://localhost:${KAFKA_UI_PORT:-8090}
+      LAB_ADMINER: http://localhost:${ADMINER_PORT:-8091}
+    volumes:
+      # Code and docs only: the lab resolves code anchors to lines at request time.
+      - ./tools:/repo/tools:ro
+      - ./services:/repo/services:ro
+      - ./common:/repo/common:ro
+      - ./workers:/repo/workers:ro
+      - ./docs:/repo/docs:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  review-ui:
+    # Serves the review explorer (tools/review_explorer/README.md). `make up` builds
+    # the site on the host first; this container only serves it, read-only.
+    image: python:3.12-alpine
+    profiles: [devtools]
+    command: ["python", "-m", "http.server", "8077", "--bind", "0.0.0.0", "--directory", "/site"]
+    ports:
+      - "127.0.0.1:${REVIEW_UI_PORT:-8077}:8077"
+    volumes:
+      - ./tools/review_explorer/site:/site:ro
 
 volumes:
   postgres-data:

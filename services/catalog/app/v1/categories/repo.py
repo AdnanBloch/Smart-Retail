@@ -1,4 +1,10 @@
-"""Category tree management (RFC 0004 §3.1.2). Admin-only writes, public reads."""
+"""Category tree management (RFC 0004 §3.1.2). Admin-only writes, public reads.
+
+Called by categories/routes.py through categories/dependencies.py category_repo,
+and by products/repo.py and publishing_repo.py (``get`` for the category path in
+the search document). Category writes emit no event and do not rebuild the
+search documents of products already in that category.
+"""
 
 import uuid
 from dataclasses import dataclass, field

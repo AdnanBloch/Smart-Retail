@@ -4,6 +4,11 @@ Live lookup, then copy: name, SKU, options and price are frozen into the
 order lines, so a later catalog change never reaches a historical order.
 Amounts come from the snapshot, never from the client. Stock is **not**
 checked here — the reservation is the check, and checking twice would race.
+
+Called by ``OrderRepo.place`` (repo.py) after the key is claimed and before the
+order is written. An ``Unprocessable`` raised here becomes a stored 422 that is
+replayed for the same key; a ``CatalogUnavailable`` (503) releases the key.
+Walkthrough: docs/order-flow-walkthrough.md §5.
 """
 
 import asyncio

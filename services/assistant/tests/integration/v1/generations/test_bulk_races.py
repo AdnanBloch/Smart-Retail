@@ -13,7 +13,6 @@ from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 
 import app.v1.generations.bulk_repo as bulk
 from app.core.clients.llm import LLMError, LLMRequest, LLMResult, ScriptedProvider
@@ -214,18 +213,16 @@ async def test_a_cancel_racing_a_slow_item_discards_it(app, client, upstreams, c
 async def test_two_concurrent_deliveries_generate_each_item_once(
     app, client, upstreams, callers, settings
 ):
-    """``acks_late`` redelivery while the first worker still runs. The unique
-    ``(bulk_job_id, product_id)`` stops a second row; the row lock keeps the
-    counters exact; whichever worker survives finishes the job."""
+    """``acks_late`` redelivery while the first worker still runs. Under the job
+    row lock, the later copy sees the item already done and skips it, so both
+    copies finish cleanly (no unique violation) and the counters are exact."""
     cat = await seed_catalogue(app, upstreams, callers)
     job_id = uuid.UUID((await submit(client, callers, [cat.shoes, cat.boots])).json()["job_id"])
     outcomes = await asyncio.gather(
         *(run_bulk_job(app.state.db, Recording(delay=0.05), settings, job_id) for _ in range(2)),
         return_exceptions=True,
     )
-    for outcome in outcomes:
-        assert outcome == BulkJobStatus.COMPLETED or isinstance(outcome, IntegrityError), outcome
-    assert BulkJobStatus.COMPLETED in outcomes
+    assert outcomes == [BulkJobStatus.COMPLETED, BulkJobStatus.COMPLETED], outcomes
     assert sorted(await generated_products(app, job_id)) == sorted(
         [uuid.UUID(cat.shoes), uuid.UUID(cat.boots)]
     )

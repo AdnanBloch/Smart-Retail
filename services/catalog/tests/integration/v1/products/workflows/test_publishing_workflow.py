@@ -162,6 +162,32 @@ async def test_happy_path_publishes_with_processed_media(
     assert status.json()["state"] == "published"
 
 
+async def test_the_published_event_carries_the_publish_request_correlation_id(
+    client, callers, env, starter, worker, app, inventory, database_url
+) -> None:
+    import asyncpg
+
+    product = await complete_product(client, callers)
+    accepted = await publish(client, callers.merchant_a, product)
+    assert accepted.status_code == 202, accepted.text
+    request_id = accepted.headers["X-Request-ID"]
+    await outcome_of(starter.handles[accepted.json()["workflow_id"]])
+    conn = await asyncpg.connect(database_url.replace("postgresql+asyncpg://", "postgresql://", 1))
+    try:
+        correlation = await conn.fetchval(
+            "SELECT correlation_id FROM outbox WHERE event_type = 'catalog.product.published'"
+        )
+        audited = await conn.fetch(
+            "SELECT changes->>'_correlation_id' AS c FROM product_audit_log"
+            " ORDER BY id DESC LIMIT 1"
+        )
+    finally:
+        await conn.close()
+    # Set by each activity from the workflow input (use_correlation_id).
+    assert correlation == request_id
+    assert [r["c"] for r in audited] == [request_id]
+
+
 async def test_incomplete_product_fails_validation(
     client, callers, env, starter, worker, app
 ) -> None:

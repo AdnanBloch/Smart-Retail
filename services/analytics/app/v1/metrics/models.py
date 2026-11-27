@@ -3,6 +3,11 @@
 MongoDB has no Alembic. Indexes are declared here and created by the
 idempotent ``ensure_indexes()`` at start-up and by ``python -m
 app.v1.metrics.cli indexes``; a TTL change is a ``collMod``, never a drop.
+
+``prepare_store`` runs at the start of every process: main.py (API lifespan),
+consumers/__main__.py, the CLI and the Celery task. ``execute`` is the only
+place rollup operations are written; its callers (``rollup_handler``,
+``DlqObserver``) pass the session of an open transaction.
 """
 
 from dataclasses import dataclass, field

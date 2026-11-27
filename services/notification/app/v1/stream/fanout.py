@@ -8,6 +8,17 @@ Subscribing: one ``FanoutHub`` per process holds **one** Redis ``PubSub``
 connection. The first local stream of a user ``SUBSCRIBE``s the user's
 channel; the last one to close ``UNSUBSCRIBE``s it (NTF-D35). A single reader
 task routes each message to that user's local connections' queues.
+
+Who calls what:
+* ``publish``: notifications/consumers/after_commit.py (new in_app rows, in
+  the notification-consumer process) and notifications/routes.py
+  ``_publish_unread`` (HTTP process).
+* ``FanoutHub``: one per HTTP process, built in main.py (``app.state.hub``);
+  ``subscribe``/``unsubscribe`` are called by stream/routes.py ``stream``;
+  ``close`` by main.py's lifespan on shutdown.
+* ``_route`` → ``Listener.offer``: the listener is a stream/connection.py
+  ``Connection``, whose ``events`` loop turns the message into SSE frames.
+Walkthrough: docs/walkthroughs/04-after-the-order.md §3.
 """
 
 import asyncio
@@ -73,6 +84,7 @@ async def publish(redis: "Redis", user_id: object, message: Mapping[str, Any]) -
     return True
 
 
+# A Protocol; the only real listener is stream/connection.py ``Connection``.
 class Listener(Protocol):
     def offer(self, message: dict[str, Any]) -> None: ...
 
@@ -169,6 +181,7 @@ class FanoutHub:
         if not isinstance(channel, str):
             return
         kind = message.get("type")
+        # Redis's subscribe confirmation: releases the wait in ``subscribe``.
         if kind == "subscribe":
             event = self._confirmed.get(channel)
             if event is not None:

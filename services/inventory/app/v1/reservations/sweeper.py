@@ -1,9 +1,15 @@
 """In-process driver for the reservation expiry sweeper (RFC 0006 INV-10).
 
-Used until Celery Beat exists (Milestone 3) and as its fallback when the
-scheduler is down. It calls the same ``ReservationRepo.expire_due()`` the
-Beat task will, and running both at once is safe for the same reason two
-Celery workers are: every expiry is re-checked under its row locks.
+Two callers, both of ``sweep_once``:
+
+* Celery Beat (the normal path): ``tasks/maintenance.py``
+  sweep_expired_reservations, every 60 s by default, in ``inventory-celery``;
+* ``run_forever`` below: an asyncio loop that ``main.py`` starts in the API process
+  only when ``INVENTORY_SWEEPER_INPROCESS=true`` (fallback when Beat is down).
+
+Both end in ``ReservationRepo.expire_due()`` (``repo.py``). Running both at once
+is safe for the same reason two Celery workers are: every expiry is re-checked
+under its row locks. Walkthrough: docs/walkthroughs/03-inventory.md §3.
 """
 
 import asyncio

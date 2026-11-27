@@ -12,6 +12,65 @@ reverse — which is why this is a workflow and not a chain of event handlers:
 Cancellation is honoured only before ``committing``; afterwards the signal is
 recorded in history and ignored. Determinism (PLT-15): no I/O, time from the
 workflow, sandbox on. Timeouts and retries are ORD-10.
+
+HOW TO READ THIS FILE
+---------------------
+This file does no work itself. It decides WHAT runs next and WHAT to undo.
+Two words to know:
+
+* ``self._stage`` is where the saga is now (``WorkflowStage``, enums.py). It
+  lives only in this workflow's memory. It decides whether cancel is still
+  allowed and which compensations ``_fail`` runs, and the ``get_state`` query
+  returns it. It is NOT the order's status in the database.
+* ``self._act(NAME, arg, OPTIONS)`` runs one step. It asks Temporal to run the
+  activity registered under NAME, on order-worker, with OPTIONS' timeouts and
+  retries. Ctrl-click cannot follow it, because NAME is a string.
+  ``self._status(...)`` is ``_act(SET_ORDER_STATUS, ...)``: the only way the
+  order row in order_db changes from here.
+
+WHERE EACH STEP REALLY RUNS
+---------------------------
+Name constants are in types.py. Each one matches an ``@activity.defn(name=...)``
+method in activities.py (class ``OrderActivities``). worker.py builds that class
+with the real inventory client and the FAKE payment and shipping providers.
+
+RESERVE_INVENTORY → activities.reserve_inventory
+    → clients/inventory.py reserve (HTTP POST /internal/v1/inventory/reservations)
+    → inventory reservations/routes.py reserve
+    → inventory reservations/repo.py ReservationRepo.reserve
+      (locks the stock rows, reserved += qty, all lines or none)
+SET_ORDER_STATUS → activities.set_order_status
+    → repo.py OrderRepo.advance (the single writer of order status: checks the
+      transition, writes the history row and any outbox event in one commit)
+CHARGE_PAYMENT → activities.charge_payment
+    → providers/payment.py FakePaymentProvider.charge
+      (deduped in payment_attempts by key order-{id}:charge)
+    → OrderRepo.advance (payment succeeded, payment.succeeded event)
+COMMIT_INVENTORY → activities.commit_inventory
+    → clients/inventory.py commit (POST .../reservations/{id}/commit)
+    → inventory reservations/repo.py commit (reserved stock becomes sold)
+CREATE_SHIPMENT → activities.create_shipment
+    → providers/shipping.py FakeShippingProvider.create_shipment
+    → OrderRepo.advance (shipment created, tracking number)
+NOTIFY → activities.notify → OrderRepo.mark_notified (only stamps
+    notified_at; e-mails come from the notification service, which
+    consumes the order.* events)
+
+Compensations (undo):
+RELEASE_INVENTORY → activities.release_inventory
+    → clients/inventory.py release (DELETE .../reservations/{id})
+    → inventory reservations/repo.py release
+REFUND_PAYMENT → activities.refund_payment
+    → FakePaymentProvider.refund (key order-{id}:refund; "nothing captured"
+      is a success) → OrderRepo.record_refund
+REVERSE_COMMIT_INVENTORY → activities.reverse_commit_inventory
+    → clients/inventory.py reverse (POST .../reservations/{id}/reverse)
+    → inventory reservations/repo.py reverse
+
+Every activity is idempotent, so a Temporal retry or replay is safe: inventory
+replays the same reservations for the same order, and the providers return the
+first result for the same key. Walkthrough: docs/order-flow-walkthrough.md
+§8-§12; inventory side: docs/walkthroughs/03-inventory.md.
 """
 
 import asyncio
@@ -49,6 +108,11 @@ def _options(start: float, total: float, retry: RetryPolicy) -> dict[str, Any]:
 
 # ORD-10. Every forward step fits inside the 15-minute reservation TTL, so a
 # merely slow workflow never has its reservation swept out from under it.
+# How to read one line: _options(seconds per attempt, seconds for all attempts,
+# _retry(first wait, longest wait, max attempts (0 = no limit), errors NOT to
+# retry)). The non-retryable names are business failures raised by the
+# activities (business_failure / ApplicationError type=...); retrying them would
+# give the same answer, so they go straight to _fail.
 RESERVE = _options(10, 60, _retry(1, 10, 5, "insufficient-stock", "unknown-variant"))
 LOCAL = _options(5, 300, _retry(1, 30, 0, "IllegalTransition"))
 CHARGE = _options(15, 60, _retry(1, 10, 3, "PaymentDeclined"))
@@ -76,6 +140,9 @@ class OrderWorkflow:
         self._cancel: t.CancelRequest | None = None
         self._failure: str | None = None
 
+    # Sent by POST /orders/{id}/cancel: routes.py cancel_order → OrderRepo
+    # .request_cancellation → workflows/client.py request_cancellation
+    # (handle.signal). It only sets a flag; run() checks the flag between steps.
     @workflow.signal(name=t.CANCEL_SIGNAL)
     def request_cancellation(self, request: t.CancelRequest) -> None:
         if self._stage in CANCELLABLE_STAGES and self._cancel is None:
@@ -85,36 +152,68 @@ class OrderWorkflow:
     def get_state(self) -> t.WorkflowState:
         return t.WorkflowState(self._stage.value, self._failure, self._cancel is not None)
 
+    # Started by POST /orders: repo.py OrderRepo.place → workflows/client.py
+    # start → Temporal. Runs on order-worker (worker.py), not in the API process.
+    # reservations / charged / committed record what has been done, so a failure
+    # undoes exactly that and nothing more.
     @workflow.run
     async def run(self, inp: t.OrderInput) -> str:
         reservations: list[str] = []
         charged = committed = False
         try:
+            # 1. RESERVE: hold the stock, all lines or none.
+            #    Real code: activities.reserve_inventory → clients/inventory.py reserve
+            #    → inventory reservations/repo.py ReservationRepo.reserve.
+            #    Returns reservation ids; an empty-handed failure needs no undo.
             self._stage = Stage.RESERVING
             reservations = await self._act(t.RESERVE_INVENTORY, inp, RESERVE)
             if self._cancel:
                 return await self._cancellation(inp, reservations, charged=False)
+            # Order row pending → awaiting_payment (OrderRepo.advance; emits no event).
             await self._status(inp, "awaiting_payment")
             if self._cancel:
                 return await self._cancellation(inp, reservations, charged=False)
 
+            # 2. CHARGE: take the money.
+            #    Real code: activities.charge_payment → providers/payment.py
+            #    FakePaymentProvider.charge (deduped by key order-{id}:charge in
+            #    payment_attempts) → OrderRepo.advance (payment_status=succeeded,
+            #    outbox payment.succeeded). Decline = PaymentDeclined, not retried.
             self._stage = Stage.CHARGING
             await self._act(t.CHARGE_PAYMENT, inp, CHARGE)
             charged = True
             if self._cancel:
                 return await self._cancellation(inp, reservations, charged=True)
 
+            # 3. COMMIT: the held stock becomes sold. From here cancel is ignored.
+            #    Real code: activities.commit_inventory → clients/inventory.py commit
+            #    (one call per reservation) → inventory reservations/repo.py commit.
+            #    "reservation-not-held" = it expired; not retried, refund follows.
             self._stage = Stage.COMMITTING  # past the cancellable point
             await self._act(
-                t.COMMIT_INVENTORY, t.ReservationsInput(inp.order_id, reservations), COMMIT
+                t.COMMIT_INVENTORY,
+                t.ReservationsInput(inp.order_id, reservations, inp.correlation_id),
+                COMMIT,
             )
             committed = True
 
+            # 4. SHIP: book the carrier.
+            #    Real code: activities.create_shipment → providers/shipping.py
+            #    FakeShippingProvider.create_shipment (key order-{id}:shipment)
+            #    → OrderRepo.advance (shipment_status=created, tracking number).
+            #    Later carrier updates do not come through here: they arrive on
+            #    POST /orders/{id}/shipment/status (routes.py).
             self._stage = Stage.SHIPPING
             await self._act(t.CREATE_SHIPMENT, inp, SHIP)
 
+            # 5. CONFIRM: order row → confirmed; OrderRepo.advance writes the
+            #    order.confirmed outbox row, which notification and analytics consume.
+            #    (Shipment "created" in step 4 writes no event; only carrier
+            #    updates do. awaiting_payment in step 1 writes none either.)
             self._stage = Stage.CONFIRMING
             await self._status(inp, "confirmed")
+        # A step failed after its retries ran out, or was non-retryable:
+        # _fail undoes what was done, based on the stage and the flags above.
         except ActivityError as err:
             if _cancelled(err):
                 return await self._operator_cancelled(inp, reservations, charged, committed)
@@ -132,6 +231,14 @@ class OrderWorkflow:
         return "confirmed"
 
     # --- failure paths ---------------------------------------------------------
+    # The undo steps, newest first. Same _act indirection as above:
+    #   _release        → activities.release_inventory → inventory repo release
+    #   REFUND_PAYMENT  → activities.refund_payment → FakePaymentProvider.refund
+    #                     → OrderRepo.record_refund
+    #   REVERSE_COMMIT  → activities.reverse_commit_inventory → inventory repo reverse
+    #   _final/_status  → OrderRepo.advance: order failed or cancelled, with the
+    #                     reason, plus the order.failed / order.cancelled event.
+    # Compensations use COMPENSATE: retry for up to an hour and never give up early.
 
     async def _fail(
         self,
@@ -141,8 +248,12 @@ class OrderWorkflow:
         charged: bool,
         committed: bool,
     ) -> str:
+        # kind = the error type the activity raised (error_type() unwraps it),
+        # e.g. "insufficient-stock", "PaymentDeclined", or None for a timeout.
         stage = self._stage
         self._stage = Stage.COMPENSATING
+        # Failed while reserving: inventory reserves all lines or none, so there
+        # is nothing to undo. Just mark the order failed.
         if stage == Stage.RESERVING:
             why = (
                 Why.INSUFFICIENT_STOCK
@@ -151,6 +262,9 @@ class OrderWorkflow:
             )
             return await self._final(inp, "failed", why, stage)
 
+        # Not charged (failed while charging, or the awaiting_payment update
+        # failed): give the stock back. A timed-out charge might still have taken
+        # the money, so it is refunded to be safe.
         if not charged:
             payment: str | None = None
             if stage == Stage.CHARGING and kind == "PaymentDeclined":
@@ -166,6 +280,7 @@ class OrderWorkflow:
             return await self._final(inp, "failed", why, stage, payment_status=payment)
 
         # Charged: refund first (ORD-1 awaiting_payment → refunding), then stock.
+        # Stock committed (sold) is reversed; stock only reserved is released.
         if stage == Stage.COMMITTING:
             why = Why.RESERVATION_EXPIRED if kind == "reservation-not-held" else Why.COMMIT_FAILED
         else:
@@ -175,7 +290,7 @@ class OrderWorkflow:
         if committed:
             await self._act(
                 t.REVERSE_COMMIT_INVENTORY,
-                t.ReservationsInput(inp.order_id, reservations),
+                t.ReservationsInput(inp.order_id, reservations, inp.correlation_id),
                 COMPENSATE,
             )
         else:
@@ -185,6 +300,8 @@ class OrderWorkflow:
     async def _cancellation(
         self, inp: t.OrderInput, reservations: list[str], *, charged: bool
     ) -> str:
+        """The customer's cancel (the signal), before COMMITTING: refund if
+        charged, release the stock, order → cancelled (order.cancelled event)."""
         assert self._cancel is not None
         stage = self._stage
         self._stage = Stage.COMPENSATING
@@ -216,7 +333,9 @@ class OrderWorkflow:
         await self._status(inp, "refunding", failure_reason=Why.OPERATOR_TERMINATED)
         await self._act(t.REFUND_PAYMENT, inp, COMPENSATE)
         undo = t.REVERSE_COMMIT_INVENTORY if committed else t.RELEASE_INVENTORY
-        await self._act(undo, t.ReservationsInput(inp.order_id, reservations), COMPENSATE)
+        await self._act(
+            undo, t.ReservationsInput(inp.order_id, reservations, inp.correlation_id), COMPENSATE
+        )
         return await self._final(inp, "failed", Why.OPERATOR_TERMINATED, Stage.COMPENSATING)
 
     async def _final(
@@ -240,9 +359,15 @@ class OrderWorkflow:
     async def _release(self, inp: t.OrderInput, reservations: list[str]) -> None:
         if reservations:
             await self._act(
-                t.RELEASE_INVENTORY, t.ReservationsInput(inp.order_id, reservations), COMPENSATE
+                t.RELEASE_INVENTORY,
+                t.ReservationsInput(inp.order_id, reservations, inp.correlation_id),
+                COMPENSATE,
             )
 
+    # Every order-row change from the workflow goes through here:
+    # activities.set_order_status → repo.py OrderRepo.advance, which checks the
+    # transition (state_machine), writes the history row and, for confirmed,
+    # failed and cancelled, the outbox event, all in one commit.
     async def _status(
         self,
         inp: t.OrderInput,
@@ -270,4 +395,11 @@ class OrderWorkflow:
         )
 
     async def _act(self, name: str, arg: object, options: dict[str, Any]) -> Any:
+        # Activities are called by NAME (a string from types.py), so Ctrl-click
+        # cannot reach them. Temporal matches the name to the method decorated
+        # @activity.defn(name=...) in activities.py, which worker.py registered:
+        # t.RESERVE_INVENTORY → OrderActivities.reserve_inventory, and so on.
+        # Temporal records each call and its result in the workflow history; on a
+        # replay it returns the recorded result instead of running it again.
+        # Walkthrough: docs/order-flow-walkthrough.md §8, §10.
         return await workflow.execute_activity(name, arg, **options)

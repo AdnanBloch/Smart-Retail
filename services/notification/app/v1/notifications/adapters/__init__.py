@@ -1,4 +1,9 @@
-"""The adapter registry: one line per channel. ``push`` is not registered (NTF-D27)."""
+"""The adapter registry: one line per channel. ``push`` is not registered (NTF-D27).
+
+Built per task run by tasks/dispatch.py ``dispatch`` and handed to
+dispatch_repo.py ``DispatchRepo.dispatch_once``. This is the one place a real
+provider would be swapped in; both adapters today only write a log line.
+"""
 
 from app.core.config import Settings
 from app.v1.notifications.adapters.base import NotificationAdapter

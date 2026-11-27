@@ -4,6 +4,10 @@ Run as ``python -m app.v1.orders.workflows.worker`` from the order image. One wo
 owning service (PLT-D13a): order activities run order's code with order's
 role only (PLT-1). The provider fakes live in this process, so their call log
 is the worker's (B10).
+
+The ``order-worker`` container in docker-compose.yml runs this module; scale it
+with ``--scale order-worker=N``. Nothing calls it directly: it polls Temporal
+for tasks that ``TemporalOrderWorkflows.start`` (client.py) queued.
 """
 
 import asyncio
@@ -60,6 +64,10 @@ async def run(settings: Settings) -> None:
         )
     )
     async with httpx.AsyncClient(timeout=10) as http:
+        # The concrete objects behind OrderActivities' Protocol-typed attributes:
+        # in the running system the fakes are chosen here. ``tokens`` fetches and
+        # caches a client-credentials token from identity (identity_token_url)
+        # for every inventory call.
         activities = OrderActivities(
             db,
             settings,
@@ -70,6 +78,10 @@ async def run(settings: Settings) -> None:
         client = await Client.connect(
             settings.temporal_address, namespace=settings.temporal_namespace
         )
+        # Registers the workflow class and every activity under its name. Temporal
+        # then hands this process the tasks queued on order-lifecycle: workflow
+        # tasks run OrderWorkflow.run, activity tasks run OrderActivities methods.
+        # Walkthrough: docs/order-flow-walkthrough.md §9.
         worker = Worker(
             client,
             task_queue=settings.order_task_queue,

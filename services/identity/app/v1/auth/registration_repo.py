@@ -1,6 +1,13 @@
 """Registration (RFC 0003 §3.1.4.1). A merchant's profile is created in the
 same transaction as the user (I5), and so is the ``identity.user.registered``
-outbox row (A10, IDN-T4)."""
+outbox row (A10, IDN-T4).
+
+Called by app/v1/auth/routes.py ``register`` (built by ``registration_repo`` in
+app/v1/auth/dependencies.py). The event is written by
+app/v1/users/events.py ``user_registered``; it only adds a row, and
+outbox-relay publishes it after the commit. Walkthrough:
+docs/walkthroughs/01-gateway-and-identity.md §2.
+"""
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -68,6 +75,7 @@ class RegistrationRepo:
                             status=MerchantStatus.PENDING,
                         )
                     )
+                # Outbox row only; the user, profile and event commit together or not at all.
                 events.user_registered(self.session, user, client_id=client_id)
                 await self.session.commit()
             except IntegrityError as exc:

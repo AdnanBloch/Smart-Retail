@@ -2,6 +2,11 @@
 
 Always called inside the transaction that makes the change, so a failed
 change leaves no audit row and no change goes unaudited.
+
+Called by ProductRepo (repo.py), VariantRepo, MediaRepo and PublishingRepo.
+Rows written by the publishing activities carry the publish request's id: each
+activity calls ``use_correlation_id`` with the workflow input's
+``correlation_id`` first, and ``get_request_id`` below reads it.
 """
 
 import uuid

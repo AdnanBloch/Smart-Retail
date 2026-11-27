@@ -9,6 +9,11 @@
 * **Loop.** Opening frames, then live messages (skipping ids the catch-up
   already sent, NTF-10), a keepalive comment and ``ping`` every 20 s, and an
   ``error`` frame at the JWT's expiry or on overflow.
+
+stream/routes.py ``stream`` claims the slot, builds the ``Connection``,
+registers it with ``FanoutHub.subscribe`` (fanout.py) and returns ``events``
+as the ``StreamingResponse`` body. From then on ``FanoutHub._route`` calls
+``offer`` and Starlette pulls frames from ``events``. Frame text is frames.py.
 """
 
 import asyncio

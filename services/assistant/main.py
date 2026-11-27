@@ -4,6 +4,26 @@ Providers and clients are built here from settings and can be injected for
 tests: the embedding provider, the LLM provider, the shared HTTP client (so
 catalog and inventory can be faked with ``httpx.MockTransport``) and the
 task enqueuer.
+
+WHO RUNS IT: the ``assistant`` container (port 8007), behind the gateway. The
+other two processes built from this image do not come through here:
+``indexer-worker`` runs app/v1/search/consumers/worker.py ``main`` and
+``assistant-celery`` runs app/core/celery_app.py.
+
+WHAT IT WIRES (Ctrl-click indirection 1 and 2): every ``request.app.state.X``
+read in the routes, and every ``Depends(get_X)`` in app/core/dependencies.py
+or app/v1/search/dependencies.py, returns the object set here.
+
+* ``embeddings`` / ``llm``: Protocol types. The real class is chosen from env
+  by search/clients/embeddings.py ``build_embeddings`` (``EMBEDDING_PROVIDER``)
+  and core/clients/llm.py ``build_llm`` (``LLM_PROVIDER``).
+* ``chat_turn``: chat/agent/turn.py ``ChatTurn``, used by chat/routes.py.
+* ``generator``: generations/service.py ``Generator``, used by generations/routes.py.
+* ``enqueue``: core/celery_app.py ``enqueue`` (``send_task`` by name), used by
+  generations/routes.py ``generate_bulk`` and search/routes.py ``reindex``.
+* ``active_streams``: a per-process SSE counter, checked by chat and generations routes.
+
+Walkthrough: docs/walkthroughs/05-assistant-and-events.md §A3.
 """
 
 from collections.abc import AsyncIterator, Callable

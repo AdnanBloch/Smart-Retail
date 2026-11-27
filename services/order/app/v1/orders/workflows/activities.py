@@ -4,6 +4,9 @@
 * stock             → inventory's internal routes, with a service token
 * payment, shipping → the provider protocols, keyed ``order-{id}:charge`` /
   ``:refund`` / ``:shipment``, so a retry after a timeout gets the first result
+
+Called by name from ``OrderWorkflow._act``; this file is where each step's
+work actually happens. Walkthrough: docs/order-flow-walkthrough.md §10, §11.
 """
 
 import logging
@@ -22,6 +25,7 @@ from app.v1.orders.providers.payment import PaymentProvider
 from app.v1.orders.providers.shipping import ShipLine, ShippingProvider
 from app.v1.orders.repo import WORKFLOW_ACTOR, Change, OrderRepo, item_lines
 from app.v1.orders.workflows import types as t
+from smartretail_common.context import use_correlation_id
 from smartretail_common.db import Database
 from smartretail_common.temporal import as_activity_errors, business_failure
 
@@ -43,6 +47,11 @@ class OrderActivities:
         payments: PaymentProvider,
         shipping: ShippingProvider,
     ) -> None:
+        # payments and shipping are Protocols, so Ctrl-click on self.payments.charge
+        # lands on a stub. The objects passed in are built in worker.py:
+        # FakePaymentProvider (providers/payment.py) and FakeShippingProvider
+        # (providers/shipping.py). inventory is a real HTTP client to the inventory
+        # service (clients/inventory.py). Walkthrough: docs/walkthroughs/README.md.
         self.db = db
         self.settings = settings
         self.inventory = inventory
@@ -73,11 +82,13 @@ class OrderActivities:
 
     @activity.defn(name=t.RESERVE_INVENTORY)
     async def reserve_inventory(self, inp: t.OrderInput) -> list[str]:
+        use_correlation_id(inp.correlation_id)
         order = await self._orders(lambda r: r.for_workflow(uuid.UUID(inp.order_id)))
         return await self.inventory.reserve(order.id, item_lines(order.items), inp.correlation_id)
 
     @activity.defn(name=t.SET_ORDER_STATUS)
     async def set_order_status(self, inp: t.StatusInput) -> str:
+        use_correlation_id(inp.correlation_id)
         status = OrderStatus(inp.status)
         payment = PaymentStatus(inp.payment_status) if inp.payment_status else None
         if status == OrderStatus.AWAITING_PAYMENT:
@@ -96,6 +107,7 @@ class OrderActivities:
 
     @activity.defn(name=t.CHARGE_PAYMENT)
     async def charge_payment(self, inp: t.OrderInput) -> str:
+        use_correlation_id(inp.correlation_id)
         order = await self._orders(lambda r: r.for_workflow(uuid.UUID(inp.order_id)))
         try:
             result = await self.payments.charge(
@@ -120,11 +132,13 @@ class OrderActivities:
 
     @activity.defn(name=t.COMMIT_INVENTORY)
     async def commit_inventory(self, inp: t.ReservationsInput) -> None:
+        use_correlation_id(inp.correlation_id)
         for reservation_id in inp.reservation_ids:
             await self.inventory.commit(reservation_id)  # committing twice is a no-op
 
     @activity.defn(name=t.CREATE_SHIPMENT)
     async def create_shipment(self, inp: t.OrderInput) -> str:
+        use_correlation_id(inp.correlation_id)
         order = await self._orders(lambda r: r.for_workflow(uuid.UUID(inp.order_id)))
         try:
             result = await self.shipping.create_shipment(
@@ -157,12 +171,14 @@ class OrderActivities:
 
     @activity.defn(name=t.RELEASE_INVENTORY)
     async def release_inventory(self, inp: t.ReservationsInput) -> None:
+        use_correlation_id(inp.correlation_id)
         for reservation_id in inp.reservation_ids:
             await self.inventory.release(reservation_id)  # released or expired: success
 
     @activity.defn(name=t.REFUND_PAYMENT)
     async def refund_payment(self, inp: t.OrderInput) -> str:
         """Keyed to the charge: "nothing captured" is a success, recorded as failed."""
+        use_correlation_id(inp.correlation_id)
         order = await self._orders(lambda r: r.for_workflow(uuid.UUID(inp.order_id)))
         try:
             result = await self.payments.refund(
@@ -178,5 +194,6 @@ class OrderActivities:
 
     @activity.defn(name=t.REVERSE_COMMIT_INVENTORY)
     async def reverse_commit_inventory(self, inp: t.ReservationsInput) -> None:
+        use_correlation_id(inp.correlation_id)
         for reservation_id in inp.reservation_ids:
             await self.inventory.reverse(reservation_id)  # ORD-12 / INV-16; repeat is a no-op

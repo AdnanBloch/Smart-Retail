@@ -16,6 +16,15 @@ Failure paths:
   error`` (AST-Q3) before the task ends.
 
 Both ``/chat`` (SSE) and ``/chat/sync`` (collects the events) run this.
+
+Built once in main.py as ``app.state.chat_turn``; chat/routes.py calls
+``ChatTurn.run``. ``self.graph`` is the compiled LangGraph from
+chat/agent/graph.py ``build_graph``: ``graph.astream`` runs those node
+functions (guard, classify, retrieve, hydrate, ...), so read graph.py for the
+planning steps. ``self.provider`` is the ``LLMProvider`` Protocol: the real
+class comes from core/clients/llm.py ``build_llm``. The write is chat/repo.py
+``ConversationRepo.persist_turn``.
+Walkthrough: docs/walkthroughs/05-assistant-and-events.md §A3.
 """
 
 import asyncio
@@ -114,6 +123,7 @@ class ChatTurn:
                 "prior_sources": turn.prior_sources,
                 "usage": Usage(),
             }
+            # Nodes get ``deps`` through this config (graph.py ``deps_of``), not imports.
             config = {"configurable": {"deps": deps}}
             async for update in self.graph.astream(state, config, stream_mode="updates"):
                 for node, delta in update.items():
@@ -268,6 +278,8 @@ class ChatTurn:
             budget_scope=turn.budget_scope,
             correlation_id=turn.correlation_id,
         )
+        # Own session, one transaction (persist_turn). A failure is logged, not
+        # raised: the customer has already been sent the answer.
         try:
             async with self.db.sessionmaker() as session:
                 await ConversationRepo(session).persist_turn(record, self.settings)

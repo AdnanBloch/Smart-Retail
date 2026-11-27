@@ -15,12 +15,31 @@ published without an acknowledgement.
 * **Leadership (PLT-2).** A session-level ``pg_try_advisory_lock`` makes one
   relay per database active; the others wait as hot standbys, so batches are
   never interleaved and per-aggregate order holds across relay replicas.
-* **Poison rows (PLT-4).** A row that cannot be serialised puts its
-  aggregate on hold: that row and every later row of the same aggregate are
-  skipped (order is preserved, other aggregates flow), and the hold is retried
-  every ``hold_retry_seconds``.
+* **Poison rows (PLT-4).** A row that cannot be serialised, or whose schema
+  is not registered, puts its aggregate on hold: that row and every later row
+  of the same aggregate are skipped (order is preserved), and the hold is
+  retried every ``hold_retry_seconds``. Held aggregates are excluded in the
+  SELECT itself, so a long backlog of one held aggregate cannot fill every
+  batch and starve the others.
+* **Leadership is re-checked before every batch.** The lock lives on one
+  connection; if that connection dies (Postgres restart, killed backend) the
+  lock is gone, so the leader stops and competes for the lock again instead of
+  publishing alongside a new leader.
 * **Retention (PLT-18).** Once a day the leader deletes rows published more
   than ``retention_days`` ago. Unpublished rows are never deleted.
+
+WHO RUNS IT: the ``outbox-relay`` container (workers/outbox_relay/Dockerfile,
+``python -m smartretail_common.events.relay``) → ``main``. docker-compose.yml
+``OUTBOX_SOURCES`` lists the producing databases: identity, catalog, order,
+inventory and assistant, each read as role ``outbox_relay`` (PLT-3). ``main``
+builds one ``OutboxRelay`` per database and runs them side by side.
+No service imports this module: services only call outbox.py ``write_outbox``.
+
+WHAT IT CALLS: ``Envelope.from_outbox`` (events/envelope.py) →
+``AvroCodec.encode`` (events/serde.py, schema id from the Schema Registry) →
+``Publisher.produce`` (the confluent-kafka producer from events/producer.py).
+Consumers then pick the message up in events/consumer.py ``EventConsumer``.
+Walkthrough: docs/walkthroughs/05-assistant-and-events.md §B2.
 """
 
 import asyncio
@@ -40,6 +59,7 @@ from smartretail_common.events import registry
 from smartretail_common.events.envelope import Envelope
 from smartretail_common.events.producer import Publisher
 from smartretail_common.events.registry import UnknownEvent
+from smartretail_common.events.schema_registry import SchemaNotRegistered
 from smartretail_common.events.serde import AvroCodec, SerializationError
 from smartretail_common.outbox import OutboxEvent
 
@@ -79,12 +99,15 @@ class OutboxRelay:
         """Publishes one batch; returns what happened to it."""
         self._release_expired_holds()
         stats = RelayStats()
+        backlog = select(OUTBOX).where(OUTBOX.c.published_at.is_(None))
+        if self._held:
+            # Leave held aggregates out of the batch, or 100+ rows of one held
+            # aggregate at the head of the backlog would be every batch.
+            backlog = backlog.where(OUTBOX.c.aggregate_id.not_in(list(self._held)))
         async with self.engine.begin() as conn:
             rows = (
                 await conn.execute(
-                    select(OUTBOX)
-                    .where(OUTBOX.c.published_at.is_(None))
-                    .order_by(OUTBOX.c.id)
+                    backlog.order_by(OUTBOX.c.id)
                     .limit(self.batch_size)
                     .with_for_update(skip_locked=True)
                 )
@@ -99,13 +122,18 @@ class OutboxRelay:
                     continue
                 try:
                     value = await self.codec.encode(Envelope.from_outbox(row, producer=self.name))
-                except (SerializationError, UnknownEvent) as exc:
+                # SchemaNotRegistered: the event's schema was never registered
+                # (`make topics` not run after adding it). It will not fix itself on
+                # retry, so it is treated like a poison row, not a broker outage.
+                except (SerializationError, UnknownEvent, SchemaNotRegistered) as exc:
                     self._hold(row, exc)
                     stats.held += 1
                     continue
                 self.publisher.produce(
                     registry.catalogue().topic(row.event_type),
                     value=value,
+                    # Always aggregate_id; the catalogue's key column is not read. Walkthrough:
+                    # docs/walkthroughs/05-assistant-and-events.md §B2, §C.
                     key=str(row.aggregate_id).encode(),
                     headers=_headers(row),
                     on_delivery=_on_delivery(row.id, acked, failed),
@@ -181,21 +209,26 @@ class OutboxRelay:
         backoff = 0.5
         while not stop.is_set():
             try:
+                # This connection holds the advisory lock for as long as this relay
+                # leads; _lead publishes on other pooled connections.
                 async with self.engine.connect() as lock_conn:
                     if not await _try_lock(lock_conn):
                         await _wait(stop, 5.0)  # hot standby
                         continue
                     logger.info("relay active", extra={"db": self.name})
-                    await self._lead(stop)
+                    await self._lead(stop, lock_conn)
                     return
             except Exception:
                 logger.exception("relay cycle failed", extra={"db": self.name, "backoff": backoff})
                 await _wait(stop, backoff)
                 backoff = min(backoff * 2, 30.0)
 
-    async def _lead(self, stop: asyncio.Event) -> None:
+    async def _lead(self, stop: asyncio.Event, lock_conn: AsyncConnection) -> None:
         backoff = 0.5
         while not stop.is_set():
+            # Outside the try below: losing the lock connection must end this
+            # leadership (run() reconnects and competes again), not be retried here.
+            await _still_leader(lock_conn)
             try:
                 await self._maybe_sweep()
                 stats = await self.run_once()
@@ -230,6 +263,30 @@ async def _try_lock(conn: AsyncConnection) -> bool:
     locked = await conn.scalar(text("SELECT pg_try_advisory_lock(:k)"), {"k": ADVISORY_LOCK_KEY})
     await conn.commit()  # the lock is session-level: it outlives this transaction
     return bool(locked)
+
+
+class LeadershipLost(RuntimeError):
+    """The connection holding the advisory lock is gone, and so is the lock."""
+
+
+async def _still_leader(conn: AsyncConnection) -> None:
+    """Raises ``LeadershipLost`` unless this session still holds the lock."""
+    try:
+        held = await conn.scalar(
+            text(
+                # A one-bigint advisory key is stored as classid (high 32 bits),
+                # objid (low 32 bits) and objsubid = 1.
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory'"
+                " AND pid = pg_backend_pid() AND objsubid = 1 AND granted"
+                " AND (classid::bigint << 32) + objid::bigint = :k)"
+            ),
+            {"k": ADVISORY_LOCK_KEY},
+        )
+        await conn.commit()
+    except Exception as exc:
+        raise LeadershipLost("advisory-lock connection lost") from exc
+    if not held:
+        raise LeadershipLost("advisory lock no longer held")
 
 
 async def _wait(stop: asyncio.Event, seconds: float) -> None:

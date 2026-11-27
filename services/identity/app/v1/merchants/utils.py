@@ -1,7 +1,12 @@
 """Merchant status transitions and slugs (RFC 0003 §3.1.1.3).
 
 Milestone 1 only drives the role-change edges; the admin status endpoint that
-uses the full table arrives in Milestone 3.
+uses the full table arrives in Milestone 3. Until then nothing in app/ calls
+``can_transition``; the role-change edges are set directly in
+app/v1/users/repo.py ``UserRepo._apply_role_change``.
+
+``unique_slug`` is used by ``RegistrationRepo.register``,
+``UserRepo._apply_role_change`` and app/seed.py.
 
 Slugs are lower-case, ASCII-folded and hyphenated, with ``-2``, ``-3`` on
 collision.

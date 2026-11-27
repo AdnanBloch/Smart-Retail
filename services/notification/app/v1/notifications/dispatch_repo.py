@@ -4,6 +4,12 @@
 ceiling is reached; otherwise insert attempt *n + 1* as ``pending``, commit,
 call the adapter, and record ``sent`` or ``failed``. History is append-only.
 The Celery task decides whether to retry from the returned outcome.
+
+Called by tasks/dispatch.py ``dispatch`` (the ``dispatch_notification`` task)
+and ``redispatch`` (``undispatched``). ``adapters`` is adapters/__init__.py
+``registry(settings)``: ``adapter.send`` is the ``NotificationAdapter``
+Protocol, really ``EmailLogAdapter`` (adapters/email_log.py) or
+``SmsLogAdapter``. Walkthrough: docs/walkthroughs/04-after-the-order.md §3.
 """
 
 import logging
@@ -97,6 +103,11 @@ class DispatchRepo:
             body=row.body,
             correlation_id=row.correlation_id,
         )
+        # Commit BEFORE the provider call, which also releases the row lock: a crash
+        # during the send leaves a visible ``pending`` attempt, and the task is run
+        # again (acks_late redelivery, or ``undispatched`` after the hard time
+        # limit). So a crash after the send but before ``_finish`` sends twice
+        # (at-least-once).
         await self.session.commit()
 
         try:

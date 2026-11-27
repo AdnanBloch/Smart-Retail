@@ -2,6 +2,13 @@
 
 Implements ``OrderRepo``'s ``OrderWorkflows``. Every call is bounded, so an
 endpoint answers 503 promptly when Temporal is down.
+
+Built in main.py (``app.state.workflows``) and in tasks/maintenance.py
+``resume``. Callers: ``OrderRepo.place`` (``start``), ``OrderRepo
+.request_cancellation`` (``state``, ``request_cancellation``), routes.py
+``order_workflow`` (``describe``) and ``resume_unstarted`` (``start``,
+``run_id``). Nothing here runs saga code: each call only talks to the Temporal
+server, and the workflow side is in order_workflow.py, run by order-worker.
 """
 
 import asyncio
@@ -52,6 +59,11 @@ class TemporalOrderWorkflows:
         correlation_id: str | None,
         payment_method: str,
     ) -> WorkflowHandle[Any, Any]:
+        # Ctrl-click on start_workflow opens the Temporal SDK, not order code.
+        # This call asks the Temporal server to record "WorkflowExecutionStarted"
+        # for id order-{id} on task queue order-lifecycle, and returns. No saga
+        # code runs here or in this process. order-worker (worker.py) polls that
+        # queue and runs OrderWorkflow.run (order_workflow.py). Walkthrough §8.
         client = await asyncio.wait_for(self.factory.get(), CALL_TIMEOUT_SECONDS)
         return await asyncio.wait_for(
             client.start_workflow(
@@ -76,6 +88,8 @@ class TemporalOrderWorkflows:
         return description.run_id
 
     async def state(self, workflow_id: str) -> dict[str, Any]:
+        # A query by name: answered by OrderWorkflow.get_state (@workflow.query
+        # name=GET_STATE_QUERY) inside order-worker; it reads, changes nothing.
         handle = await self._handle(workflow_id)
         result: dict[str, Any] = await asyncio.wait_for(
             handle.query(t.GET_STATE_QUERY), CALL_TIMEOUT_SECONDS
@@ -85,6 +99,9 @@ class TemporalOrderWorkflows:
     async def request_cancellation(
         self, workflow_id: str, *, actor: str, reason: str | None
     ) -> None:
+        # A signal by name: handled by OrderWorkflow.request_cancellation
+        # (@workflow.signal name=CANCEL_SIGNAL). Temporal stores it and returns at
+        # once; the handler only sets a flag that run() checks between steps.
         handle = await self._handle(workflow_id)
         await asyncio.wait_for(
             handle.signal(t.CANCEL_SIGNAL, t.CancelRequest(actor, reason)), CALL_TIMEOUT_SECONDS

@@ -4,6 +4,10 @@
 ``published`` is reachable only from ``publishing``, and ``publishing`` only
 by an accepted publish (T3/T4) — so no write can make a product public
 without the workflow having run.
+
+Called by repo.py ProductRepo._transition (unpublish, inactive, archive) and
+publishing_repo.py PublishingRepo (accept → publishing, complete → published,
+fail → draft).
 """
 
 from typing import Protocol

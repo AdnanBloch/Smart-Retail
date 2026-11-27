@@ -3,6 +3,12 @@
 The client is synchronous, so every call runs in a worker thread. Failures
 surface as ``StorageUnavailable`` (503); the caller records nothing when a
 write fails, because the object write precedes the row insert.
+
+``MediaStorage`` is the Protocol callers are typed against; ``MinioStorage`` is
+the real one. It is built in three places: main.py (``app.state.storage``, for
+upload and remove), products/workflows/worker.py (the publishing activities and
+InlineMediaJobs) and media/tasks/jobs.py (the Celery task in catalog-celery).
+``MemoryStorage`` is for tests.
 """
 
 import io

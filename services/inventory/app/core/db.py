@@ -3,7 +3,8 @@
 from app.core.config import Settings
 from smartretail_common.db import Database, get_session
 
-# Request-scoped session dependency (reads the Database from app.state.db).
+# Request-scoped session dependency (reads the Database from app.state.db, set in main.py).
+# The consumer and Celery tasks do not use it: they call create_database themselves.
 get_db = get_session
 
 

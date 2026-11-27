@@ -3,6 +3,11 @@
 Creates an admin from SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD (an existing
 admin's password is never overwritten), two approved merchants and two
 customers. Writes directly to the database.
+
+Run by ``make seed`` (``python -m app.seed`` in the identity container). It
+does not go through ``RegistrationRepo``, so no ``identity.user.registered``
+outbox row is written: seeded users get no welcome notification and are not
+in the analytics user counters.
 """
 
 import asyncio

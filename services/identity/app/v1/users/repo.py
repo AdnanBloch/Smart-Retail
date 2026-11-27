@@ -1,4 +1,10 @@
-"""Self-service and admin user management (RFC 0003 §3.1.2, §3.1.4.4)."""
+"""Self-service and admin user management (RFC 0003 §3.1.2, §3.1.4.4).
+
+Called by app/v1/users/routes.py (built by ``user_repo`` in
+app/v1/users/dependencies.py). Writes no outbox events: a role or status change
+is not published yet (see the IDN-7 note in ``_apply_role_change``). Sessions
+are revoked through app/v1/auth/session_repo.py ``revoke_all_sessions``.
+"""
 
 import uuid
 from typing import Any

@@ -3,6 +3,9 @@
 ``EventSource`` cannot send ``Authorization``; putting the JWT in the URL
 would leak it into logs. A ticket is 32 CSPRNG bytes, lives 60 s, and is
 redeemed with an atomic ``GETDEL`` so it works once. Tickets are never logged.
+
+``mint`` is called by stream/routes.py ``stream_ticket``, ``redeem`` by
+stream/routes.py ``stream``.
 """
 
 import json

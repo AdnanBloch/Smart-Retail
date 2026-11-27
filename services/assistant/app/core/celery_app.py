@@ -4,6 +4,15 @@ One worker for assistant (``assistant-celery``, RFC 0001 PLT-12: the only
 Celery worker holding the provider keys), Beat embedded, on the durable queue
 ``assistant.bulk`` (AST-D37): bulk generation and reindex are slow, so they
 never share a queue with another service's work. Every task is safe to run twice.
+
+Tasks are sent by NAME (``enqueue`` below → ``send_task``), so Ctrl-click on
+``GENERATE_BULK`` / ``RUN_REINDEX`` stops here. The bodies are the functions
+with ``@app.task(name=...)`` equal to that name, in the ``include`` modules:
+GENERATE_BULK → generations/tasks/bulk.py ``generate_bulk_content``;
+RUN_REINDEX → search/tasks/maintenance.py ``run_reindex``; the Beat entries →
+core/tasks/maintenance.py, chat/tasks/maintenance.py, search/tasks/maintenance.py.
+``make_celery`` (smartretail_common/celery_app.py) routes ``smartretail.assistant.*``
+to the ``assistant.bulk`` queue.
 """
 
 import os

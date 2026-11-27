@@ -1,4 +1,8 @@
-"""Builds the notification repos for a request."""
+"""Builds the notification repos for a request.
+
+Targets of ``Depends(...)`` in notifications/routes.py. ``get_db`` is
+``smartretail_common.db.get_session``: a session from ``app.state.db`` (main.py).
+"""
 
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession

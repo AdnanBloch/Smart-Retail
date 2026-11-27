@@ -1,4 +1,9 @@
-"""The Celery side of ``process_media``: runs on ``catalog-celery`` (queue ``catalog.media``)."""
+"""The Celery side of ``process_media``: runs on ``catalog-celery`` (queue ``catalog.media``).
+
+Sent by name from tasks/process.py CeleryMediaJobs.run, inside the publishing
+activity, which waits for the result. TASK_DEFAULTS retries transient errors
+(e.g. StorageUnavailable) up to three times before the activity sees a failure.
+"""
 
 import uuid
 

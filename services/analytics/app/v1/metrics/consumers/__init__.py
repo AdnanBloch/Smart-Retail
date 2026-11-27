@@ -4,6 +4,13 @@ Each handler is one formula from ``metrics.rollups`` executed in the
 ``MongoDedupeStore`` transaction; the base (``EventConsumer``) supplies decode,
 retry, DLQ and the manual offset commit (RFC 0001 §3.1.1.1). The process
 entry point is ``python -m app.v1.metrics.consumers`` (``__main__``).
+
+The handler dict maps every event type to the same handler, so Ctrl-click
+from ``EventConsumer`` ends at ``rollup_handler``. The per-type logic is
+rollups.py ``apply``, which looks the type up in ``LIVE``; models.py
+``execute`` then writes the operations with the session of
+``MongoDedupeStore``'s transaction. ``rollup_handler`` and ``context`` are also
+used by backfill_repo.py. Walkthrough: docs/walkthroughs/04-after-the-order.md §4.
 """
 
 from app.core.config import Settings
@@ -35,6 +42,9 @@ def context(settings: Settings) -> RollupContext:
 
 
 def build(settings: Settings, mongo: Mongo, codec: AvroCodec, dlq: Publisher) -> EventConsumer:
+    # Every schema'd event gets this one handler; the per-type logic is the LIVE dict in
+    # rollups.py, and dedupe is MongoDedupeStore. Walkthrough: docs/walkthroughs/04-after-the-
+    # order.md §4.
     handler = rollup_handler(mongo, context(settings))
     return EventConsumer(
         group=settings.analytics_consumer_group,

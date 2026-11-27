@@ -14,6 +14,11 @@ consumer, whose ``processed_events`` claim must commit with the effect. It
 neither commits nor retries: contention raises ``InventoryContended`` (a
 ``DependencyUnavailable``), and the consumer base rolls the whole transaction
 back and retries it after a pause, without counting an attempt.
+
+Callers: ``in_locked_transaction`` ← every write in ``app/v1/reservations/repo.py``
+ReservationRepo and in ``repo.py`` StockRepo (set_on_hand, adjust); ``locked`` ←
+``ReservationRepo.release_for_order`` only. The row locks themselves are taken by
+the callers' ``SELECT ... FOR UPDATE``; this module only bounds and retries them.
 """
 
 import asyncio
@@ -48,6 +53,8 @@ async def set_timeouts(session: AsyncSession, settings: Settings) -> None:
     )
 
 
+# The business logic is the work() closure each repo method passes in, not this helper.
+# Walkthrough: docs/walkthroughs/03-inventory.md §0.
 async def in_locked_transaction(
     session: AsyncSession, settings: Settings, work: Callable[[], Awaitable[T]]
 ) -> T:

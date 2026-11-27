@@ -10,6 +10,11 @@ is the evidence. It compares, per variant:
 
 It **detects, never corrects**: a fix is a ``manual_adjustment`` a human makes,
 so the ledger stays the record (INV-D23).
+
+Caller: ``tasks/maintenance.py`` reconcile_inventory_ledger (Beat entry
+``reconcile-inventory-ledger`` in ``app/core/celery_app.py``, daily 03:30). The only
+output is log lines in ``inventory-celery``: no table and no event.
+Walkthrough: docs/walkthroughs/03-inventory.md §4.
 """
 
 import logging

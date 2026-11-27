@@ -1,8 +1,22 @@
 """ASGI entry point: ``uvicorn --factory main:create_application`` (RFC 0002).
 
-Pipeline per request: correlation → CORS → route match → size limit →
-per-IP rate limits → auth policy → per-subject rate limits → forward → relay.
+Pipeline per request: correlation → CORS → route match → per-IP rate limits →
+auth policy → per-subject rate limits → size limit → forward → relay.
 Operational routes are served locally.
+
+WHERE EACH STAGE RUNS
+* correlation: ``RequestContextMiddleware`` (common/smartretail_common/context.py),
+  added by ``install_platform`` with ``adopt_inbound_request_id=False``: the gateway
+  always makes a new X-Request-ID; services adopt the one it forwards.
+* CORS: ``app/core/cors.py`` EdgeCORSMiddleware (preflight answered here).
+* everything else: ``app/proxy/routes.py`` proxy, the catch-all route, which calls
+  ``state.routes.match`` (``app/proxy/routing.py`` ROUTES: path → upstream name),
+  ``state.limiter`` (``app/core/ratelimit.py``), ``app/proxy/auth.py`` enforce_policy,
+  then ``app/proxy/forward.py`` forward (size limit, headers, streaming).
+
+``app.state`` below is what those read: the upstream name in a route rule picks
+``state.clients[name]``, built here from ``settings.upstreams`` (``app/core/config.py``,
+``UPSTREAM_<NAME>_URL``). Walkthrough: docs/walkthroughs/01-gateway-and-identity.md §1.
 """
 
 from collections.abc import AsyncIterator
@@ -48,11 +62,13 @@ def create_application(
         )
         clients[name] = client
 
+    # Redis may be down at start-up: limits then fail open (GW-D12), the gateway still starts.
     redis = create_limiter_redis(settings) if settings.gateway_ratelimit_enabled else None
     limiter = RateLimiter(settings, redis)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # Fail closed: no JWKS from identity and no mounted public key → refuse to start.
         await verifier.refresh_jwks(force=True)
         if not verifier.has_keys:
             raise RuntimeError("no JWT verification key available")

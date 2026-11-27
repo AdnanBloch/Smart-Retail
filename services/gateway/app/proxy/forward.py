@@ -2,6 +2,14 @@
 
 One pooled client per upstream. Bodies stream in both directions and are
 never re-serialised; the gateway never retries.
+
+Called by ``routes.py`` proxy after auth and rate limits. ``client`` is
+``app.state.clients[rule.upstream]``, built in ``main.py`` with ``make_client`` from
+``settings.upstreams`` (e.g. ``inventory`` → ``UPSTREAM_INVENTORY_URL``). The path is
+sent unchanged, so ``/api/v1/inventory/...`` lands on inventory's ``app/router.py``.
+Failure mapping: connect/pool errors → 503 (Retry-After), read timeout → 504, broken
+response → 502, a 5xx without a problem body → ``UpstreamError``; problem bodies and
+all 2xx-4xx pass through. Walkthrough: docs/walkthroughs/01-gateway-and-identity.md §1.
 """
 
 from collections.abc import AsyncIterator
@@ -58,6 +66,8 @@ def request_headers(request: Request) -> dict[str, str]:
     headers["x-forwarded-for"] = client_host
     headers["x-forwarded-proto"] = request.url.scheme
     headers["x-forwarded-host"] = request.headers.get("host", "")
+    # The id RequestContextMiddleware made for this request; the service adopts it as
+    # its correlation id (written on its outbox rows, so it reaches Kafka).
     if request_id := get_request_id():
         headers["x-request-id"] = request_id
     if "content-length" in request.headers:

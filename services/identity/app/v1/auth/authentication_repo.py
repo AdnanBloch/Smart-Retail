@@ -3,6 +3,14 @@
 Unknown email and wrong password produce byte-identical 401s and take the
 same time (IDN-17). ``is_active`` and merchant status are only revealed once
 the password has verified.
+
+Called by app/v1/auth/routes.py ``login`` (built by ``authentication_repo`` in
+app/v1/auth/dependencies.py). Next: ``TokenRepo.new_session`` makes the
+refresh session row, the row (and any password rehash) is committed, and only
+then ``TokenRepo.pair`` signs the access token with ``KeyRing.sign``.
+``ensure_may_hold_tokens`` is also checked on every refresh
+(``SessionRepo.refresh``). Walkthrough:
+docs/walkthroughs/01-gateway-and-identity.md §3.
 """
 
 from sqlalchemy import select

@@ -4,6 +4,14 @@ Runs inside the consumer base's transaction, after its ``processed_events``
 claim (C4). The insert is ``ON CONFLICT DO NOTHING`` against the NTF-1 unique
 index, so even with the dedupe table bypassed (a truncate, a replay tool) an
 event can never produce a second row per ``(event, user, channel)`` (I1).
+
+Called only by consumers/record.py ``handle``. It does not commit: the
+consumer base (``PostgresDedupeStore.run``) commits the claim and these rows
+together. The per-type rules are data: utils.py ``resolve`` (recipient and
+channels) and templates/__init__.py ``render`` (title, body). A missing or
+malformed payload field raises there, which rolls back the claim too; the
+base retries and then dead-letters the event (poison, C6). After the commit,
+consumers/after_commit.py re-reads these rows to push and enqueue them.
 """
 
 import json

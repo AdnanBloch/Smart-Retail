@@ -8,6 +8,10 @@ event that did eventually succeed is harmless: the source consumer dedupes on
 ``event_id``. The ``dlq.*`` headers are dropped; the original key, value and
 headers are kept.
 
+The message goes back to the source topic, so every consumer group on that
+topic receives it again, not only the group that dead-lettered it; the
+others skip it in their ``processed_events`` claim (events/dedupe.py).
+
 Runs in the outbox-relay image.
 """
 

@@ -15,6 +15,8 @@ from app.v1.notifications.enums import NotificationChannel
 logger = logging.getLogger("notification.adapter.email")
 
 
+# Locally an 'e-mail' is a log line ('email sent'); there is no SMTP or mail sink. Walkthrough:
+# docs/walkthroughs/04-after-the-order.md §3.
 class EmailLogAdapter:
     channel = NotificationChannel.EMAIL
 

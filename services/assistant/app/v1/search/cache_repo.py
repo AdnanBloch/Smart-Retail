@@ -5,6 +5,12 @@ re-embedded, and a re-index of an unchanged product makes zero provider calls
 (G4 (0004)). Query embeddings share the table under a ``query`` purpose in the
 hash input (Q7 (0004)). Misses are embedded in batches of at most
 ``EMBEDDING_BATCH_SIZE``.
+
+Callers: indexing_repo.py ``IndexingRepo.index_payload`` (documents) and
+repo.py ``SearchRepo.query_vector`` (the query). ``self.provider.embed`` is the
+``EmbeddingProvider`` Protocol; the real class is chosen by
+clients/embeddings.py ``build_embeddings``. Runs in the caller's transaction.
+Walkthrough: docs/walkthroughs/05-assistant-and-events.md §A1.
 """
 
 from dataclasses import dataclass
@@ -70,6 +76,7 @@ class EmbeddingCacheRepo:
                         for h, v in zip(batch, vectors, strict=True)
                     ]
                 )
+                # Another writer may have cached the same text meanwhile; keep theirs.
                 .on_conflict_do_nothing(index_elements=["content_hash"])
             )
             found.update(zip(batch, vectors, strict=True))

@@ -4,6 +4,10 @@ call the repo, serialise — no metric formula lives here.
 Role matrix (§3.1.2.2): ``overview`` and ``failures`` are admin-only; the four
 scoped reads admit a merchant (own scope only) and an admin (all, or one
 ``merchant_id``). The gateway's coarse check is never trusted (A5).
+
+``Depends(get_repo)`` builds repo.py ``MetricsRepo`` (dependencies.py); the
+role guards are in app/core/dependencies.py; scope and window come from
+scoping.py.
 """
 
 from datetime import date

@@ -2,6 +2,9 @@
 
 Typed events: ``hello``, ``notification``, ``catchup_truncated``,
 ``unread_count``, ``ping``, ``error``; plus ``: keepalive`` comments.
+
+Used by catchup.py ``open_stream`` (opening frames), connection.py (live
+frames) and stream/routes.py (``retry_hint``).
 """
 
 import json

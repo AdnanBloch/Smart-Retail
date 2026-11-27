@@ -1,3 +1,17 @@
+"""identity settings: one ``Settings`` object per process.
+
+Values come from environment variables (pydantic-settings, case-insensitive;
+docker-compose.yml sets them). The shared fields (JWT issuer and audience, log
+level, ``DATABASE_URL`` and pool sizes) come from ``BaseServiceSettings`` and
+``DatabaseSettings`` in ``smartretail_common.config``. A missing required value
+(``JWT_ACTIVE_KID``, ``DATABASE_URL``) fails start-up.
+
+Who reads them: main.py ``create_application`` (via ``get_settings``) builds
+the key ring, database, hasher and verifier, and stores the object on
+``app.state.settings``; per-request code reads it through
+app/core/dependencies.py ``get_settings``. app/seed.py builds its own.
+"""
+
 from functools import lru_cache
 
 from pydantic import BaseModel, Field

@@ -1,6 +1,10 @@
 """Ownership (RFC 0005 §3.1.2.2), decided against claims from the verified token,
 never against a request field. Order isolation — customer sees own, merchant
-sees own lines, admin sees all — is the highest-value test here."""
+sees own lines, admin sees all — is the highest-value test here.
+
+Used by ``OrderRepo`` (``_visible``, the list queries) and by routes.py for the
+history ``actor``. The role itself was checked earlier by the route's
+``require_*`` guard (app/core/dependencies.py)."""
 
 import uuid
 

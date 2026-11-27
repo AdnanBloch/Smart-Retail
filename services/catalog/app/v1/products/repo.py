@@ -6,6 +6,13 @@ version and writes the audit row in the same transaction. A write to a
 ``catalog.product.updated``; leaving ``published`` writes
 ``catalog.product.unpublished`` — both in that same transaction (B11).
 Publishing itself is ``publishing_repo``'s.
+
+WHO CALLS IT: routes.py handlers through products/dependencies.py product_repo.
+The module-level helpers are shared: ``lock_for_change`` and
+``after_published_change`` by variants/repo.py and media/repo.py too;
+``lock_product``, ``load_detail`` and ``bump`` by publishing_repo.py.
+WHAT IT CALLS NEXT: events.py (outbox rows only; outbox-relay publishes them
+after the commit), audit_repo.py, state_machine.py ``transition``.
 """
 
 import uuid
@@ -40,6 +47,8 @@ EDITABLE_FIELDS = (
 )
 
 
+# SELECT ... FOR UPDATE on the product row: the one lock every product, variant
+# and media write takes first, so concurrent writes to one product queue up here.
 async def lock_product(session: AsyncSession, product_id: uuid.UUID) -> Product:
     product = await session.scalar(
         select(Product).where(Product.id == product_id).with_for_update()
@@ -100,6 +109,7 @@ async def after_published_change(
     missing = completeness.missing_fields(product, require_ready_media=True)
     if missing:
         raise WouldBreakPublished(missing)
+    # The same document PublishingRepo.build_search_document builds at publish (step 3).
     path: list[str] = []
     if product.category_id is not None:
         found = await CategoryRepo(session).get(product.category_id)
@@ -107,6 +117,7 @@ async def after_published_change(
     product.search_document = search_document.build(
         product, category_path=path, built_at=datetime.now(UTC)
     )
+    # Outbox row only → catalog.product.updated → assistant-indexer (re-index).
     events.updated(session, product, changed_fields)
 
 
@@ -252,6 +263,7 @@ class ProductRepo:
         )
         if previous == ProductStatus.PUBLISHED:
             # T7 unpublish / T11 archive: the product leaves the public catalogue.
+            # Outbox row only → catalog.product.unpublished → assistant-indexer, analytics.
             detail = await load_detail(self.session, product.id)
             events.unpublished(
                 self.session,

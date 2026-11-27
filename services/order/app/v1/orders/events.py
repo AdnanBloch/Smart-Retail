@@ -5,6 +5,29 @@ Aggregate and Kafka key are the order id, so every event of one order shares
 a partition and arrives in order (C3). ``client_id`` comes from the persisted
 ``origin_client_id`` (C21) — null for carrier-driven events. Identifiers and
 the minimum needed to render and aggregate: never card data.
+
+Nothing here talks to Kafka. ``write`` calls smartretail_common/outbox.py
+``write_outbox``, which only adds a row to order_db's ``outbox`` table inside
+the caller's transaction. ``outbox-relay`` (smartretail_common/events/relay.py)
+publishes committed rows to topic ``smartretail.<event_type>`` later.
+
+Who writes each event, and who consumes it (handler dicts in each service's
+``build()``):
+
+* ``order.created`` — ``created``, from ``OrderRepo._persist`` at checkout.
+  analytics (rollups.py ``LIVE``).
+* ``order.confirmed`` / ``order.failed`` — ``OrderRepo.advance``.
+  notification (consumers/record.py), analytics (``LIVE``).
+* ``order.cancelled`` — ``OrderRepo.advance``. inventory
+  (reservations/consumers/order_cancelled.py: releases any held reservation,
+  a safety net), notification (record.py); analytics stores it raw only.
+* ``payment.succeeded`` / ``payment.failed`` — ``OrderRepo.advance``.
+  notification takes both and records nothing (consumers/payment.py);
+  analytics rolls up ``payment.failed`` only.
+* ``shipment.status_changed`` — ``OrderRepo.advance``, carrier statuses only.
+  notification (record.py); analytics stores it raw only.
+
+Walkthrough: docs/order-flow-walkthrough.md §13, §14.
 """
 
 import uuid

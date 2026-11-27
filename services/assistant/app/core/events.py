@@ -3,6 +3,14 @@
 Written with ``write_outbox`` in the transaction that writes the message or
 generation row; the payload is validated against the registered Avro schema
 at write time. Ids and numbers only — never prompt text or PII.
+
+Called by chat/repo.py ``persist_turn`` (aggregate = the conversation) and by
+generations/repo.py ``GenerationRepo.insert`` (aggregate = the generation),
+which serves both generations/service.py ``Generator.run`` and the bulk worker.
+``write_outbox`` (smartretail_common/outbox.py) only adds an outbox row in the
+caller's transaction; ``outbox-relay`` publishes it after the commit. The
+consumer is analytics (group ``analytics``): analytics/app/v1/metrics/rollups.py
+``_assistant``. Walkthrough: docs/walkthroughs/05-assistant-and-events.md §B1.
 """
 
 import uuid

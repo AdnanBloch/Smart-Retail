@@ -8,6 +8,19 @@ thin adapters over these methods (B1); no rule lives in workflow code.
 
 ``complete`` is the only write that makes a product public, and it is one
 transaction: status, ``published_at``, version, audit row and outbox row.
+
+WHO CALLS IT
+* API side: routes.py change_status (``accept``) and publish_status (``status``),
+  through products/dependencies.py publishing_repo, which passes
+  ``app.state.publish_starter`` (workflows/client.py TemporalPublishStarter, built
+  in main.py) as ``starter``.
+* Workflow side: workflows/activities.py PublishingActivities, one method per
+  activity, each in its own session and with no starter. The activities are run
+  by ProductPublishingWorkflow (workflows/publishing.py) in catalog-worker.
+
+Every workflow-side write locks the product row (lock_product, FOR UPDATE) and
+checks ``ensure_current`` first, so a superseded or compensated publish cannot
+write. Walkthrough: docs/walkthroughs/02-product-publishing.md §2 and §3.
 """
 
 import uuid
@@ -42,7 +55,10 @@ MAX_REASON = 2000
 
 
 class PublishStarter(Protocol):
-    """The orchestrator, as the repo needs it. ``workflows/client.py`` beside it is Temporal's."""
+    """The orchestrator, as the repo needs it. ``workflows/client.py`` beside it is Temporal's.
+
+    Real class: TemporalPublishStarter, set on ``app.state.publish_starter`` in main.py.
+    """
 
     async def start(
         self, *, product_id: uuid.UUID, workflow_id: str, actor_id: str, correlation_id: str | None
@@ -87,6 +103,9 @@ def workflow_id_for(product: Product) -> str:
     return f"product-publish-{product.id}-v{product.version}"
 
 
+# The guard every workflow-side method shares. PublishSuperseded is a 409, so the
+# activity fails non-retryably and the workflow compensates (and ``fail`` then
+# finds nothing to do).
 def ensure_current(product: Product, workflow_id: str) -> None:
     if product.status != ProductStatus.PUBLISHING or product.publish_workflow_id != workflow_id:
         raise PublishSuperseded(
@@ -126,6 +145,7 @@ class PublishingRepo:
                 product, running, PublishStep.START, "workflow not running", principal.subject
             )
         transition(product, ProductStatus.PUBLISHING)
+        # The version bump makes the workflow id new for every accept.
         bump(product)
         workflow_id = workflow_id_for(product)
         product.publish_workflow_id = workflow_id
@@ -139,6 +159,9 @@ class PublishingRepo:
         await self.session.commit()
 
         try:
+            # _starter() is a Protocol (Ctrl-click shows ...). The real code is workflows/client.py
+            # TemporalPublishStarter, set on app.state in main.py; the workflow then runs in
+            # catalog-worker. Walkthrough: docs/walkthroughs/02-product-publishing.md §2.
             await self._starter().start(
                 product_id=product.id,
                 workflow_id=workflow_id,
@@ -146,6 +169,7 @@ class PublishingRepo:
                 correlation_id=get_request_id(),
             )
         except Exception as exc:
+            # Compensated at once, in a second commit: back to draft with failed_step=start.
             await self.fail(
                 product.id,
                 workflow_id,
@@ -165,6 +189,7 @@ class PublishingRepo:
         if product.status == ProductStatus.PUBLISHING and workflow_id:
             step: dict[str, Any] | None = None
             try:
+                # A Temporal query: ProductPublishingWorkflow.current_step in catalog-worker.
                 step = await self._starter().current_step(workflow_id)
             except Exception:  # Temporal down: report the row's state without a step
                 step = None
@@ -177,6 +202,7 @@ class PublishingRepo:
         if product.status == ProductStatus.PUBLISHED:
             return PublishStatus(PublishState.PUBLISHED, workflow_id)
         if workflow_id:
+            # Written by ``fail`` (the compensation, or a failed start).
             failure = await self.session.scalar(
                 select(ProductPublishFailure)
                 .where(
@@ -193,7 +219,11 @@ class PublishingRepo:
     # --- workflow side -------------------------------------------------------
 
     async def validate(self, product_id: uuid.UUID, workflow_id: str) -> list[uuid.UUID]:
-        """Step 1: read-only. Returns the media that still need processing."""
+        """Step 1: read-only. Returns the media that still need processing.
+
+        Called by activities.validate_product. URL media are ``ready`` from the
+        start, so only uploaded media (with a ``storage_key``) are returned.
+        """
         product = await load_detail(self.session, product_id)
         ensure_current(product, workflow_id)
         missing = completeness.missing_fields(product)
@@ -205,6 +235,7 @@ class PublishingRepo:
             if m.processing_status != MediaProcessingStatus.READY and m.storage_key
         ]
 
+    # Called by activities.process_media to find the original object in MinIO.
     async def media_source(self, media_id: uuid.UUID) -> MediaSource:
         media = await self.session.get(ProductMedia, media_id)
         if media is None or media.storage_key is None:
@@ -220,7 +251,10 @@ class PublishingRepo:
         error: str | None,
         actor_id: str,
     ) -> None:
-        """Step 2's result. Last-writer-wins on identical values, so a retry is harmless."""
+        """Step 2's result. Last-writer-wins on identical values, so a retry is harmless.
+
+        Called by activities.process_media. Lock order: product row, then media row.
+        """
         media = await self.session.get(ProductMedia, media_id)
         if media is None:
             raise MediaNotFound()
@@ -260,7 +294,11 @@ class PublishingRepo:
         return built_at
 
     async def stock_payload(self, product_id: uuid.UUID, workflow_id: str) -> StockPayload:
-        """What step 4 sends to inventory: every active variant."""
+        """What step 4 sends to inventory: every active variant.
+
+        Called by activities.sync_downstream, which posts it with
+        clients/inventory.py InventoryClient.initialise_stock.
+        """
         product = await load_detail(self.session, product_id)
         ensure_current(product, workflow_id)
         return StockPayload(
@@ -272,6 +310,9 @@ class PublishingRepo:
 
         Already ``published`` by this workflow → a no-op success, so a retried
         step publishes exactly once.
+
+        Called by activities.mark_published. Media must now be ``ready`` (step 2
+        done), not just present as in step 1.
         """
         product = await lock_product(self.session, product_id)
         if product.status == ProductStatus.PUBLISHED and product.publish_workflow_id == workflow_id:
@@ -298,6 +339,8 @@ class PublishingRepo:
             },
         )
         await self.session.flush()
+        # Outbox row in this commit -> Kafka catalog.product.published -> inventory (stock rows),
+        # assistant-indexer, analytics. Walkthrough: docs/walkthroughs/02-product-publishing.md §4.
         events.published(self.session, detail)
         await self.session.commit()
         return detail
@@ -316,6 +359,9 @@ class PublishingRepo:
 
         Returns ``False`` when there was nothing to do — already compensated, or
         superseded by a newer publish — so a retried compensation is a no-op.
+
+        Called by activities.record_publish_failure (the workflow's compensation)
+        and by ``accept`` when the workflow could not be started.
         """
         product = await lock_product(self.session, product_id)
         if product.status != ProductStatus.PUBLISHING or product.publish_workflow_id != workflow_id:

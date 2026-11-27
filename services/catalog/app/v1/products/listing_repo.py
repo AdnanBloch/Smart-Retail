@@ -1,4 +1,8 @@
-"""Browse and merchant listings (RFC 0004 §3.1.2, visibility per §3.1.2.2)."""
+"""Browse and merchant listings (RFC 0004 §3.1.2, visibility per §3.1.2.2).
+
+Called by routes.py browse_products (``GET /products``) and my_products
+(``GET /products/me``) through products/dependencies.py listing_repo. Read only.
+"""
 
 import uuid
 from dataclasses import dataclass

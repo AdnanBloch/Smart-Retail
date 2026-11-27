@@ -1,4 +1,17 @@
-"""ASGI entry point: ``uvicorn --factory main:create_application``."""
+"""ASGI entry point: ``uvicorn --factory main:create_application``.
+
+Runs as the ``inventory`` container (port 8004). This is one of three inventory
+processes, all built from the same code:
+
+* this API: every URL is listed in ``app/router.py``;
+* ``inventory-consumer``: ``app/core/consumer.py`` (Kafka handlers);
+* ``inventory-celery``: ``app/core/celery_app.py`` (Beat: sweeper, reconciliation).
+
+The values set on ``app.state`` here are what the ``Depends(...)`` factories read:
+``state.db`` → ``app/core/db.py`` get_db, ``state.settings`` →
+``app/core/dependencies.py`` get_settings, ``state.verifier`` → the
+``require_roles`` / ``require_scope`` guards (common/smartretail_common/auth.py).
+"""
 
 import asyncio
 import contextlib
@@ -31,6 +44,8 @@ def create_application(
         await verifier.refresh_jwks(force=True)
         if not verifier.has_keys:
             raise RuntimeError("no JWT verification key available")
+        # Optional fallback for Celery Beat (INV-D12); off by default. Running both is
+        # safe: each expiry is re-checked under its row locks (ReservationRepo.expire_due).
         task = (
             asyncio.create_task(sweeper.run_forever(db, settings))
             if settings.inventory_sweeper_inprocess

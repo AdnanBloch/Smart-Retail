@@ -2,6 +2,12 @@
 
 Business outcomes are 4xx and never retried by a workflow; contention and
 infrastructure are 503 and retried (INV-5).
+
+How the caller sees them: the Temporal workers' clients call
+``smartretail_common.temporal.raise_for_activity``. A 4xx (not 401/408/429) becomes a
+non-retryable failure whose type is the ``type_slug`` (e.g. ``insufficient-stock``,
+``reservation-not-held``, listed in order_workflow.py RESERVE / COMMIT); a 503 such as
+``InventoryContended`` is retried by Temporal.
 """
 
 from typing import Any

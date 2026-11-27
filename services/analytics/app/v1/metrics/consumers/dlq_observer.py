@@ -9,6 +9,13 @@ transaction as the ``$inc``.
 
 Failures never go to a DLQ of their own (a DLQ must not feed itself): a Mongo
 outage waits and retries; anything else is logged and the offset committed.
+
+Runs beside the main consumer in the ``analytics-consumer`` process
+(consumers/__main__.py ``observer_runner``). It does not use ``EventConsumer``,
+so the retry and commit rules are the ones in this file. The counts are read
+by ``GET /api/v1/analytics/failures`` (repo.py ``MetricsRepo.failures``); the
+hourly reconciliation leaves ``dlq`` rows alone.
+Walkthrough: docs/walkthroughs/04-after-the-order.md §4.
 """
 
 import asyncio

@@ -74,6 +74,9 @@ one sitting.
 | [business-flows.md](business-flows.md) | Every business flow end to end, with failure and compensation paths |
 | [architecture-diagrams.md](architecture-diagrams.md) | The top-level service-communication diagram and one component diagram per service |
 | [distributed-systems-and-failure-modes.md](distributed-systems-and-failure-modes.md) | Where the system is asynchronous, how services call each other, retries per layer, the saga pattern, 32 failure cases, ranked scalability bottlenecks, the reserved counter |
+| [order-flow-walkthrough.md](order-flow-walkthrough.md) | One checkout followed through the code: where the Idempotency-Key comes from, why each commit happens where it does, what `start_workflow` really does and where each activity's code is, outbox to Kafka. Pairs with the order lab (`make lab`). |
+| [walkthroughs/](walkthroughs/README.md) | Every other flow the same way: gateway and identity, product publishing, inventory, after the order (consumers, notifications, analytics, DLQ), assistant and the event pipeline. Starts with the six places where Ctrl-click lets you down. Pairs with `make lab`. |
+| [review-prep/order-status-qa.md](review-prep/order-status-qa.md) | Every status in the order flow: the three order columns, the workflow stage, the reservation status. What each one is at every saga stage and on every failure or cancel path, who writes it, which event it emits, 27 review questions with answers, and the known gaps. |
 
 ## Repository structure
 

@@ -1,3 +1,20 @@
+"""order settings: one ``Settings`` object per process.
+
+Values come from environment variables (pydantic-settings, case-insensitive;
+docker-compose.yml sets them). Shared fields (JWT, log level,
+``DATABASE_URL`` and pool sizes) come from ``BaseServiceSettings`` and
+``DatabaseSettings`` in ``smartretail_common.config``; a missing
+``DATABASE_URL`` fails start-up.
+
+Who reads them: main.py ``create_application`` (via ``get_settings``) stores
+the object on ``app.state.settings``; per-request code reads it through
+app/core/dependencies.py ``get_settings``. The Temporal worker
+(app/v1/orders/workflows/worker.py ``main``, ``order-worker``) and the recovery task
+(app/v1/orders/tasks/maintenance.py ``resume``, ``order-celery``) call
+``get_settings`` themselves. The Celery app (app/core/celery_app.py) reads
+its broker URL from the environment directly.
+"""
+
 from decimal import Decimal
 from functools import lru_cache
 

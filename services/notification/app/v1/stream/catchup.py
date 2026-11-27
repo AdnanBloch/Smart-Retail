@@ -12,6 +12,12 @@ Catch-up reads ``in_app`` rows of the last 24 h above the floor — plus the
 On truncation the **oldest** 50 are sent, so the client's cursor advances
 contiguously into what it pages from ``GET /notifications?since_seq=``.
 Frames are not scope-filtered yet: every device receives them (NTF-D26).
+
+Called once per stream open by stream/routes.py ``stream``, after the hub
+subscription is confirmed. Cursor reads and writes are cursor_repo.py
+``CursorRepo``; counts are notifications/repo.py ``NotificationRepo``. The
+returned ``sent_ids`` let connection.py ``events`` skip a live message the
+catch-up already sent.
 """
 
 import uuid

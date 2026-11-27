@@ -6,6 +6,19 @@ idempotency key)`` and it dedupes by idempotency key, so a retried charge
 returns the first result — **exactly one charge** (B3). The dedupe state lives
 in a ``PaymentStore`` shared by every worker replica (ORD-D36). Within this project
 the fake is the design, not a placeholder.
+
+Who calls it: ``OrderActivities.charge_payment`` and ``refund_payment``
+(workflows/activities.py) through the ``PaymentProvider`` Protocol, so
+Ctrl-click lands on the stubs. The real object is ``FakePaymentProvider``, built
+in workflows/worker.py ``run`` with ``PostgresPaymentStore`` (payment_store.py,
+table ``payment_attempts``). Keys: ``order-{id}:charge`` and ``order-{id}:refund``.
+
+Behaviour by ``payment_method`` token (config.py ``fake_payment_*``):
+``tok_decline`` → ``PaymentDeclined`` (activity: non-retryable);
+``tok_timeout`` → sleeps past the activity timeout (the ambiguous charge);
+``tok_flaky_2`` → transient error on attempts 1-2, then charged;
+``tok_refund_fail`` → charge works, every refund raises a transient error.
+Walkthrough: docs/order-flow-walkthrough.md §10, §11.
 """
 
 import asyncio

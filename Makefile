@@ -2,10 +2,13 @@
 # Profiles: `core` (postgres, identity, catalog, gateway); from Milestone 2,
 # `workflow` (temporal, temporal-ui, minio, inventory, order and the workers);
 # from Milestone 3, `events` (kafka, schema-registry, rabbitmq, outbox-relay,
-# the inventory consumer and the Celery workers).
+# the inventory consumer and the Celery workers). `devtools` (order lab, Kafka UI,
+# Adminer, review explorer) is on by default: this stack is for debugging and review.
 
 SHELL := /bin/bash
-PROFILES ?= --profile core --profile workflow --profile events --profile ai
+PROFILES ?= --profile core --profile workflow --profile events --profile ai --profile devtools
+# The repo's host path, for the order lab's vscode:// links.
+export LAB_REPO_ROOT := $(CURDIR)
 COMPOSE := docker compose $(PROFILES)
 VENV ?= .venv
 PY := $(abspath $(VENV))/bin/python
@@ -21,7 +24,7 @@ TEST_MONGO_PORT := 57017
 
 .DEFAULT_GOAL := help
 .PHONY: test-mongo mongo-init analytics-indexes analytics-backfill reindex
-.PHONY: review-ui
+.PHONY: review-ui lab lab-down doc-links urls
 .PHONY: help env keys up db-init topics schemas-check dlq-replay down reset logs ps migrate seed dev-install hooks test-db test cov lint-types test-e2e lint fmt audit
 
 help: ## List targets
@@ -43,7 +46,25 @@ ifneq (,$(findstring events,$(PROFILES)))
 	$(MAKE) --no-print-directory topics
 	$(MAKE) --no-print-directory mongo-init
 endif
+ifneq (,$(findstring devtools,$(PROFILES)))
+	python3 tools/review_explorer/build.py
+endif
 	$(COMPOSE) up -d --build --wait
+	@$(MAKE) --no-print-directory urls
+
+# A port from .env, else the compose default: $(call env_port,NAME,default)
+env_port = $$(v=$$(sed -n 's/^$(1)=//p' .env 2>/dev/null | tail -1); echo $${v:-$(2)})
+
+urls: ## Print the URL of every UI in the stack
+	@echo ""
+	@echo "→ Gateway API    http://localhost:8000"
+	@echo "→ Temporal UI    http://localhost:$(call env_port,TEMPORAL_UI_PORT,8080)"
+	@echo "→ RabbitMQ       http://localhost:15672"
+	@echo "→ MinIO console  http://localhost:9001"
+	@echo "→ Order lab      http://localhost:$(call env_port,ORDER_LAB_PORT,8095)  (demo shop, tracer, docs and walkthroughs)"
+	@echo "→ Review UI      http://localhost:$(call env_port,REVIEW_UI_PORT,8077)"
+	@echo "→ Kafka UI       http://localhost:$(call env_port,KAFKA_UI_PORT,8090)"
+	@echo "→ Adminer        http://localhost:$(call env_port,ADMINER_PORT,8091)  (server postgres, user order_role)"
 
 topics: ## Create every Kafka topic and DLQ, set BACKWARD, register the Avro schemas (idempotent)
 	$(COMPOSE) build -q outbox-relay
@@ -77,12 +98,21 @@ db-init: ## Create any missing database and role (idempotent; safe on an existin
 down: ## Stop the stack, keep volumes
 	$(COMPOSE) down
 
-REVIEW_UI_PORT ?= 8077
-
-review-ui: ## Build the review explorer from docs/ and the code, and serve it on REVIEW_UI_PORT (8077)
+review-ui: ## Rebuild the review explorer after a doc or code change (the review-ui container serves it)
 	python3 tools/review_explorer/build.py
-	@echo "→ http://localhost:$(REVIEW_UI_PORT)  (Ctrl-C to stop)"
-	python3 -m http.server $(REVIEW_UI_PORT) --bind 127.0.0.1 --directory tools/review_explorer/site
+	@echo "→ rebuilt; refresh http://localhost:$(call env_port,REVIEW_UI_PORT,8077)"
+
+lab: ## Start only the devtools (order lab, review UI, Kafka UI, Adminer) on a running stack
+	python3 tools/review_explorer/build.py
+	$(COMPOSE) --profile devtools up -d --build --no-deps order-lab review-ui kafka-ui adminer
+	@$(MAKE) --no-print-directory urls
+	@echo "  Guides: docs/walkthroughs/README.md"
+
+doc-links: ## Re-point the walkthroughs' code links after code moves (CHECK=1 only reports)
+	python3 tools/order_lab/doclinks.py $(if $(CHECK),--check)
+
+lab-down: ## Stop the devtools containers, leave the stack running
+	$(COMPOSE) --profile devtools stop order-lab review-ui kafka-ui adminer
 
 reset: ## Stop the stack and delete volumes
 	$(COMPOSE) down -v --remove-orphans

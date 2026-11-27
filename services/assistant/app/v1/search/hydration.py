@@ -7,6 +7,12 @@ for its active variants, with bounded concurrency and a per-call timeout.
   the caller removes it from the index (fail closed).
 * catalog or inventory down → ``hydrated: false`` with null price/stock;
   a stale price is never shown as current.
+
+Built once in main.py (``app.state.hydrator``); called by service.py
+``SearchService.hydrate``. HTTP targets: core/clients/catalog.py
+``get_product`` → catalog products/routes.py ``get_product`` → ``ProductRepo.get``;
+core/clients/inventory.py ``get_availability`` → inventory stock/routes.py
+``get_stock`` → ``StockRepo.get``.
 """
 
 import asyncio

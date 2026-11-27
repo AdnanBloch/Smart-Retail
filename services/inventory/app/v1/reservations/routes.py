@@ -1,6 +1,13 @@
 """``/internal/v1/inventory/reservations`` — the server side of the order
 workflow's inventory activities (RFC 0006 §3.1.2.1). Service token with
-scope ``inventory:internal`` only; user tokens are refused, even an admin's."""
+scope ``inventory:internal`` only; user tokens are refused, even an admin's.
+
+Caller: order-worker's activities (``services/order/app/v1/orders/workflows/activities.py``)
+through ``services/order/app/v1/orders/clients/inventory.py`` InventoryClient, over plain
+HTTP to inventory:8004, not through the gateway. Each route only maps HTTP to one
+``ReservationRepo`` method (``repo.py``); the locks and rules are there.
+``Depends(reservation_repo)`` is the factory in ``dependencies.py``.
+Walkthrough: docs/walkthroughs/03-inventory.md §2."""
 
 import uuid
 
@@ -28,6 +35,8 @@ async def reserve(
     principal: Principal = Depends(require_internal),
     repo: ReservationRepo = Depends(reservation_repo),
 ) -> ReserveOut:
+    # Activity RESERVE_INVENTORY. created=False means a replay of the same order's
+    # lines (a Temporal retry), answered 200 with the same reservations.
     result = await repo.reserve(
         body.order_id,
         [Line(line.variant_id, line.quantity) for line in body.lines],
@@ -46,10 +55,14 @@ async def release(
     principal: Principal = Depends(require_internal),
     repo: ReservationRepo = Depends(reservation_repo),
 ) -> ReservationOut:
+    # Compensation RELEASE_INVENTORY. Commit, release and reverse take no correlation_id
+    # in the body: order-worker sends it as X-Request-ID (ServiceTokenClient.headers),
+    # which RequestContextMiddleware adopts, so the rows written here carry the order's id.
     reservation = await repo.release(reservation_id, reason=reason, actor=principal.subject)
     return ReservationOut.model_validate(reservation)
 
 
+# Activity COMMIT_INVENTORY, one call per reservation.
 @router.post("/{reservation_id}/commit", response_model=ReservationOut)
 async def commit(
     reservation_id: uuid.UUID,
@@ -59,6 +72,7 @@ async def commit(
     return ReservationOut.model_validate(await repo.commit(reservation_id, actor=principal.subject))
 
 
+# Compensation REVERSE_COMMIT_INVENTORY (after a commit; a repeat is a no-op).
 @router.post("/{reservation_id}/reverse", response_model=ReservationOut)
 async def reverse(
     reservation_id: uuid.UUID,

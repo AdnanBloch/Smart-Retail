@@ -1,6 +1,8 @@
 """Milestone 2 mechanisms: outbox writer, idempotency helpers, service tokens,
 scope guard and the Temporal helpers."""
 
+import asyncio
+import contextvars
 import json
 import uuid
 from decimal import Decimal
@@ -240,7 +242,9 @@ async def test_service_token_client_caches_and_refreshes() -> None:
     ok2 = httpx.Response(200, json={"access_token": "t2", "expires_in": 300})
     creds = ServiceCredentials("http://identity/token", "temporal-worker", "s3cret", "a b")
     client = ServiceTokenClient(creds, http_client=_token_endpoint([ok, ok2], seen))
-    assert await client.headers() == {"Authorization": "Bearer t1"}
+    # A fresh context: no request id, so no X-Request-ID (another test may have set one).
+    headers = asyncio.create_task(client.headers(), context=contextvars.Context())
+    assert await headers == {"Authorization": "Bearer t1"}
     assert await client.token() == "t1"  # cached
     assert seen == [
         {
@@ -252,6 +256,28 @@ async def test_service_token_client_caches_and_refreshes() -> None:
     ]
     client.invalidate()
     assert await client.token() == "t2"
+
+
+async def test_service_token_headers_carry_the_current_request_id() -> None:
+    """Service calls carry the correlation id; a Temporal activity sets it first."""
+
+    from smartretail_common.context import get_request_id, use_correlation_id
+
+    ok = httpx.Response(200, json={"access_token": "t1", "expires_in": 300})
+    creds = ServiceCredentials("http://identity/token", "temporal-worker", "s3cret", "a b")
+    client = ServiceTokenClient(creds, http_client=_token_endpoint([ok], []))
+
+    async def in_an_activity() -> dict[str, str]:
+        use_correlation_id(None)  # no id: nothing is set
+        assert get_request_id() is None
+        use_correlation_id("req-123")
+        return await client.headers()
+
+    # A task of its own with an empty context, as a Temporal activity starts.
+    outer = get_request_id()
+    task = asyncio.create_task(in_an_activity(), context=contextvars.Context())
+    assert await task == {"Authorization": "Bearer t1", "X-Request-ID": "req-123"}
+    assert get_request_id() == outer  # the id set inside did not leak out
 
 
 async def test_service_token_client_failures() -> None:

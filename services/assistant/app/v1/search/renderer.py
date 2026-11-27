@@ -6,6 +6,9 @@ is_active}], base_price, currency, media. Embedding models are trained on
 prose, so ``{"material": "mesh"}`` becomes "Material: mesh." Price and stock
 are never rendered (D9): they are hydrated live. Missing fields produce no
 text — never "None".
+
+Called by indexing_repo.py (from the event payload) and generations/repo.py
+(``document_from_catalog_product``, from a live catalog read).
 """
 
 from dataclasses import dataclass

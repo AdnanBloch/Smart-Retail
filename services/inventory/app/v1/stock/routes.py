@@ -3,6 +3,13 @@ initialisation route (RFC 0006 §3.1.2.1).
 
 ``router`` is mounted under ``/api/v1/inventory``; ``internal_router`` under
 ``/internal/v1/inventory``. Both prefixes are owned by ``app/router.py``.
+
+Callers: ``router`` is reached through the gateway (``services/gateway/app/proxy/routing.py``
+ROUTES, prefix ``/api/v1/inventory``); ``internal_router`` directly by catalog-worker
+(``services/catalog/app/v1/products/clients/inventory.py``). Each route only maps HTTP
+to a ``StockRepo`` method in ``repo.py``. ``Depends(stock_repo)`` → ``dependencies.py``;
+``require_stock_manager`` / ``require_internal`` → ``app/core/dependencies.py``.
+Walkthrough: docs/walkthroughs/03-inventory.md §1.
 """
 
 import uuid
@@ -83,6 +90,8 @@ async def adjust_stock(
         variant_id,
         delta=body.delta,
         reason=body.reason,
+        # The key becomes a deterministic ledger reference (repo.adjustment_reference),
+        # so a retried adjust finds its own ledger row and changes nothing (INV-11).
         idempotency_key=canonical_key(idempotency_key) if idempotency_key is not None else None,
         reference_id=body.reference_id,
     )

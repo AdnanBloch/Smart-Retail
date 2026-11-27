@@ -1,6 +1,11 @@
 """Cross-entity FastAPI dependencies: role guards, settings, the bearer token.
 
 User-facing routes refuse service tokens (``require_roles`` does).
+
+``require_*`` are factories from smartretail_common/auth.py ``require_roles``:
+Ctrl-click on ``Depends(require_customer)`` lands here, and the real check
+(verify the bearer token with ``app.state.verifier`` set in main.py, then the
+role) is in ``require_roles`` there. It returns the ``Principal`` the routes use.
 """
 
 from fastapi import Request

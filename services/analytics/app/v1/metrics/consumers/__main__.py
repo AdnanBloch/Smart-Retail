@@ -3,6 +3,11 @@
 Both loops run under ``run_until_signal``: either failing stops the other,
 so the container restarts as a whole. The store is checked (replica set,
 ANL-1) and indexed before anything subscribes (RFC 0008 §6.3).
+
+This is the ``analytics-consumer`` container's command. The consumer is built
+in consumers/__init__.py ``build``; the observer is dlq_observer.py
+``DlqObserver``. Failed messages go to ``<topic>.dlq`` through the
+``analytics-dlq`` producer.
 """
 
 import asyncio

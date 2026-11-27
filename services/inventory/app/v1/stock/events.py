@@ -2,6 +2,14 @@
 
 Aggregate is the stock item, keyed by ``variant_id`` (C3). ``client_id`` is
 always null: inventory events come from workflows, schedulers and consumers.
+
+Called from ``app/v1/reservations/repo.py`` ReservationRepo inside its locked
+transaction. ``write_outbox`` only adds an ``outbox`` row to that transaction; nothing
+is sent here. outbox-relay publishes it after the commit, so a rolled-back reserve
+leaves no event. Consumers: ``inventory.stockout`` → notification
+(``consumers/record.py``, merchant in-app message) and analytics (``rollups.py``);
+``inventory.reserved`` / ``inventory.released`` → analytics only (raw events, no
+rollup). Walkthrough: docs/walkthroughs/05-assistant-and-events.md §B1-§B2.
 """
 
 import uuid

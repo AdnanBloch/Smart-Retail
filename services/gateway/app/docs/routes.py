@@ -13,6 +13,8 @@ _SWAGGER_HTML = (Path(__file__).parent / "swagger.html").read_text(encoding="utf
 
 @router.get("/openapi.json")
 async def get_openapi(request: Request) -> JSONResponse:
+    # state.openapi is openapi.py OpenApiAggregator, built in main.py over the same
+    # upstream clients the proxy uses; it fetches each service's /openapi.json.
     return JSONResponse(await request.app.state.openapi.document())
 
 

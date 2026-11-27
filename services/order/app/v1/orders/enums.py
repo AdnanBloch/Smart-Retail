@@ -78,7 +78,11 @@ class RefundOutcome(StrEnum):
 
 
 class WorkflowStage(StrEnum):
-    """``OrderWorkflow`` stages, as ``get_state`` reports them."""
+    """``OrderWorkflow`` stages, as ``get_state`` reports them.
+
+    Held only in the running workflow's memory (``OrderWorkflow._stage``), never
+    stored in order_db; read through the ``get_state`` query.
+    """
 
     STARTING = "starting"
     RESERVING = "reserving"
@@ -94,6 +98,8 @@ class WorkflowStage(StrEnum):
 
 
 # Cancellation is honoured only before the cancellable point: the commit.
+# Checked twice: OrderRepo.request_cancellation (from the queried stage) and
+# OrderWorkflow.request_cancellation (the signal handler).
 CANCELLABLE_STAGES = frozenset(
     {WorkflowStage.STARTING, WorkflowStage.RESERVING, WorkflowStage.CHARGING}
 )

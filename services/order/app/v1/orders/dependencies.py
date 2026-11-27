@@ -1,4 +1,11 @@
-"""Builds the order repos, and hands out their collaborators, for a request."""
+"""Builds the order repos, and hands out their collaborators, for a request.
+
+Ctrl-click on ``Depends(order_repo)`` etc. in routes.py lands here. Repos are
+built fresh per request on the request's session (``get_db``, one session per
+request; each repo method commits itself). ``catalog_client`` and
+``order_workflows`` return the single objects main.py ``create_application``
+put on ``app.state``. Walkthrough: docs/walkthroughs/README.md (indirection 1).
+"""
 
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -36,6 +43,8 @@ def catalog_client(request: Request) -> CatalogClient:
     return client
 
 
+# The object behind OrderRepo's OrderWorkflows Protocol: workflows/client.py
+# TemporalOrderWorkflows, built in main.py (tests pass a fake there instead).
 def order_workflows(request: Request) -> TemporalOrderWorkflows:
     workflows: TemporalOrderWorkflows = request.app.state.workflows
     return workflows

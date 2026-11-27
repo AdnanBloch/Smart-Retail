@@ -7,6 +7,12 @@ the ``(merchant_id, idempotency_key)`` unique (closes AST-Q4 without Redis).
 The worker processes one item per transaction, checks for cancellation
 between items, skips items already done (a redelivered task), counts
 provider failures per item, and aborts the job when the budget is spent.
+
+Who calls it: generations/routes.py ``generate_bulk`` (``replay``, ``create``),
+``get_job`` and ``cancel_job``. ``run_bulk_job`` is not called directly: the
+route sends task ``GENERATE_BULK`` by name, and ``assistant-celery`` runs
+generations/tasks/bulk.py ``generate_bulk_content``, which calls it.
+Walkthrough: docs/walkthroughs/05-assistant-and-events.md §A4.
 """
 
 import asyncio
@@ -133,6 +139,8 @@ async def run_bulk_job(
     db: Database, provider: LLMProvider, settings: Settings, job_id: uuid.UUID
 ) -> BulkJobStatus | None:
     """The body of ``generate_bulk_content``. Idempotent under redelivery."""
+    # Tx 1: lock the job row, queued → running, read its inputs. Commits at once,
+    # so a cancel (BulkJobRepo.cancel, also FOR UPDATE) is not blocked for the run.
     async with db.sessionmaker() as session, session.begin():
         job = await session.get(BulkGenerationJob, job_id, with_for_update=True)
         if job is None or job.status in TERMINAL:
@@ -150,6 +158,8 @@ async def run_bulk_job(
         snapshots = [ProductSnapshot.from_dict(p) for p in job.inputs["products"]]
         merchant_scope = f"user:{job.merchant_id}"
 
+    # Per item: a read session (cancel? already done? budget?), the provider call
+    # with no transaction open, then one write transaction for that item.
     for snap in snapshots:
         async with db.sessionmaker() as session:
             job = await session.get(BulkGenerationJob, job_id)
@@ -174,6 +184,9 @@ async def run_bulk_job(
             )
         started = time.monotonic()
         error: Exception | None = None
+        # DependencyUnavailable (provider down) is retried here; LLMError is a
+        # provider "no" and stops at once. Either way the item is marked failed,
+        # never the whole job.
         for attempt in range(ITEM_ATTEMPTS):
             try:
                 result = await provider.complete(request)
@@ -184,15 +197,31 @@ async def run_bulk_job(
                 if isinstance(exc, LLMError):
                     break
                 await asyncio.sleep(min(0.5 * 2**attempt, 4.0))
+        # Locked again, so a cancel that landed during the provider call wins.
+        # ``continue`` and ``return`` inside this block still commit (no exception).
+        # A second copy of the item is stopped by uq_generations_bulk_job_id_product_id.
         async with db.sessionmaker() as session, session.begin():
             job = await session.get(BulkGenerationJob, job_id, with_for_update=True)
             assert job is not None
             if job.status == BulkJobStatus.CANCELLED:
                 return BulkJobStatus.CANCELLED
+            # Checked again under the job lock: a second copy of this task (Celery
+            # redelivery while the first still runs) may have finished this item
+            # since the check above. The lock orders the two copies, so the later
+            # one skips instead of hitting uq_generations_bulk_job_id_product_id or
+            # counting the item twice. Its provider call is wasted, nothing worse.
+            finished_meanwhile = await session.scalar(
+                select(Generation.id).where(
+                    Generation.bulk_job_id == job_id, Generation.product_id == snap.product_id
+                )
+            )
+            if finished_meanwhile is not None or str(snap.product_id) in (job.item_errors or {}):
+                continue
             if error is not None:
                 job.failed += 1
                 job.item_errors = {**(job.item_errors or {}), str(snap.product_id): str(error)}
                 continue
+            # Generation row + budget charge + outbox row, same commit as the counter.
             await GenerationRepo(session, settings).insert(
                 GenerationRecord(
                     generation_id=uuid.uuid4(),

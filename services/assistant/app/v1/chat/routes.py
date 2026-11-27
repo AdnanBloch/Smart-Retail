@@ -4,6 +4,14 @@ Everything that can fail before a stream opens fails as a normal problem
 response — validation (422), the input guard (422), conversation ownership
 (404), the daily budget (429 + ``Retry-After``), the stream cap (503 +
 ``Retry-After``). Only then does ``/chat`` return ``200 text/event-stream``.
+
+Mounted by app/router.py under ``/api/v1/assistant``. Where the work continues:
+``request.app.state.chat_turn`` is chat/agent/turn.py ``ChatTurn`` (built in
+main.py with the graph from chat/agent/graph.py ``build_graph``). ``ChatTurn.run``
+plans with the graph, streams the answer, then chat/repo.py
+``ConversationRepo.persist_turn`` writes the turn. ``pump`` (core/sse.py) runs
+``ChatTurn.run`` in its own task and turns its events into SSE text.
+Walkthrough: docs/walkthroughs/05-assistant-and-events.md §A3.
 """
 
 import secrets
@@ -84,6 +92,8 @@ async def prepare_turn(
             prior_sources = list(last_assistant[-1].sources or [])
     else:
         conversation_id = uuid.uuid4()
+    # Check only; the charge happens in persist_turn after the answer. Two turns
+    # in flight can both pass the check (accepted overshoot, AST-D34).
     scope = f"user:{user_id}" if user_id else caller_ip_scope(request)
     await BudgetRepo(session, settings).check(scope)
     await session.rollback()  # read-only; release the connection before streaming

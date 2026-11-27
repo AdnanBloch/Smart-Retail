@@ -1,5 +1,10 @@
 """Celery task shims for ``metrics`` (ANL-D27): each opens its own Mongo client
-on the task's own event loop and calls the repo."""
+on the task's own event loop and calls the repo.
+
+Run in the ``analytics-celery`` container; scheduled hourly by the Beat entry
+in app/core/celery_app.py. The work is reconcile_repo.py
+``rebuild_daily_rollups``.
+"""
 
 from typing import Any
 

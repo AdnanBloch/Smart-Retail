@@ -3,6 +3,16 @@
 The gateway generates ``X-Request-ID``; services adopt the inbound value (or
 generate one when called directly) and echo it on every response. Until
 tracing lands in Milestone 3 the value is a random UUID.
+
+WHO USES IT: app.py ``install_platform`` adds the middleware to every
+service. ``get_request_id`` is read by logging.py (every log line),
+errors.py (every problem body), outbox.py ``write_outbox`` (the row's
+``correlation_id``, which the relay puts in the Kafka envelope), the
+gateway's app/proxy/forward.py (sent upstream as ``x-request-id``), and
+repos that put it on history, ledger or audit rows and on workflow input
+(order repo.py, catalog publishing_repo.py). ``set_user_id`` is called
+by auth.py once a token is verified.
+Walkthrough: docs/walkthroughs/README.md "How to trace any request".
 """
 
 import uuid
@@ -22,6 +32,14 @@ def get_request_id() -> str | None:
 
 def set_request_id(value: str) -> None:
     _request_id.set(value)
+
+
+def use_correlation_id(value: str | None) -> None:
+    """Makes ``value`` the current request id, for code that runs outside a
+    request (a Temporal activity): outbox rows, audit rows and service calls
+    (``ServiceTokenClient.headers``) then carry it. ``None`` leaves it unset."""
+    if value:
+        _request_id.set(value)
 
 
 def get_user_id() -> str | None:

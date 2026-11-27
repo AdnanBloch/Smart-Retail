@@ -3,6 +3,10 @@
 Pure: takes a product with its category, variants and media loaded. The same
 rule guards publishing (steps 1 and 5) and every later change to a published
 product, so "published" always means "complete".
+
+Callers: publishing_repo.py PublishingRepo.validate (step 1) and
+PublishingRepo.complete (step 5, ``require_ready_media``), and repo.py
+after_published_change (edits to a published product → WouldBreakPublished).
 """
 
 from app.v1.media.enums import MediaProcessingStatus

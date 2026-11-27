@@ -1,4 +1,9 @@
-"""Cross-entity FastAPI dependencies: the role guards of RFC 0008 §3.1.2.2."""
+"""Cross-entity FastAPI dependencies: the role guards of RFC 0008 §3.1.2.2.
+
+``require_roles`` (``smartretail_common.auth``) verifies the bearer token with
+``app.state.verifier``, the ``JwtVerifier`` built in main.py, then checks the
+role. Merchant scoping is not done here: see app/v1/metrics/scoping.py.
+"""
 
 from fastapi import Request
 

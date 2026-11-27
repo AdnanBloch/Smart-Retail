@@ -2,6 +2,10 @@
 
 Read-only, so safe to run twice. Returns the number of drifting variants; any
 drift is logged per variant and left for a human to correct.
+
+Sent by Beat entry ``reconcile-inventory-ledger`` (``app/core/celery_app.py``, daily
+03:30) by NAME; runs in ``inventory-celery``. Next: ``app/v1/stock/reconcile.py``
+reconcile_once. Walkthrough: docs/walkthroughs/03-inventory.md §4.
 """
 
 from app.core.celery_app import app

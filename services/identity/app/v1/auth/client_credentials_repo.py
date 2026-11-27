@@ -8,6 +8,13 @@ Secrets are compared against a stored hash: ``$argon2id$…`` hashes are
 verified with the password hasher, and ``sha256:<hex>`` digests in constant
 time. A client secret is 256 random bits, so a fast digest is as safe as a
 slow KDF for it, and ``make keys`` can produce one with openssl alone.
+
+Who calls: ``ServiceTokenClient`` (smartretail_common/service_token.py), built
+in the order and catalog workflow workers, POSTs a form straight to
+``identity:8001/api/v1/auth/token``; the gateway blocks that path. The route is
+app/v1/auth/routes.py ``service_token``. Next: ``TokenRepo.service_token``
+signs a ``typ=service`` token. Walkthrough:
+docs/walkthroughs/01-gateway-and-identity.md §4.
 """
 
 import hashlib

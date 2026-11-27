@@ -14,6 +14,12 @@ It is logged as ``failed_open`` so the gap is visible.
 
 Not built yet: ``login_email`` (GW-8), which needs the login body read before
 forwarding; ``login_ip`` still bounds login attempts per address.
+
+Built in ``main.py`` (``app.state.limiter``); called by ``app/proxy/routes.py`` proxy:
+``before_auth`` keyed by client IP, ``after_auth`` keyed by token subject. A route opts
+into a family with ``rate=`` in ``app/proxy/routing.py`` ROUTES. Exceeding a class
+raises ``RateLimited`` (429 with Retry-After); nothing is forwarded.
+Walkthrough: docs/walkthroughs/01-gateway-and-identity.md §1.
 """
 
 import asyncio

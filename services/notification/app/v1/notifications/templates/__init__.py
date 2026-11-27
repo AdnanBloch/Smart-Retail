@@ -3,6 +3,10 @@
 Each module's ``render(payload)`` returns ``(title, body)`` from the source
 event's payload. A missing required field raises ``KeyError``, which makes the
 event poison (C6); unknown codes render as themselves and never fail.
+
+Called once per event by recording_repo.py ``RecordingRepo.record``; the text
+is stored on the row and never re-rendered. ``RENDERERS`` is keyed by
+``NotificationType``: the renderer for a type is the module of the same name.
 """
 
 from collections.abc import Callable, Mapping

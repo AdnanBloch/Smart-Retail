@@ -9,6 +9,22 @@ write (NTF-D25), and the after-commit fan-out and enqueue are
 Fan-out is mandatory, not a fallback: the consumer runs as its own process,
 so the replica holding a stream is never assumed to be the one consuming
 (NTF-D31).
+
+WHO RUNS IT: the ``notification-consumer`` container (docker-compose.yml).
+``serve`` (smartretail_common/events/consumer.py) calls ``build`` once, then
+polls. The topics subscribed to are the keys of the handler dict below
+(``EventConsumer.topics``), so adding a type here is the whole subscription.
+
+ONE MESSAGE, END TO END:
+    EventConsumer._outcome: decode, look up ``handlers[event_type]``
+    → PostgresDedupeStore.run: one transaction, ``processed_events`` claim
+      first, then the handler with that session
+    → consumers/record.py handle → recording_repo.py RecordingRepo.record
+      (one row per channel; payment.* goes to consumers/payment.py, a no-op)
+    → commit → consumers/after_commit.py run (only if HANDLED, not on a
+      duplicate): Redis PUBLISH for in_app rows (stream/fanout.py publish),
+      Celery enqueue for e-mail rows (celery_enqueue)
+    → Kafka offset commit (EventConsumer.process).
 """
 
 import asyncio
@@ -40,6 +56,9 @@ def build(
 ) -> EventConsumer:
     db = create_database(settings)
     redis = redis if redis is not None else create_redis(settings.redis_url)
+    # Looked up by event_type in EventConsumer._outcome; the real logic is RecordingRepo.record.
+    # after_commit (consumers/after_commit.py) pushes to Redis and enqueues the e-mail.
+    # Walkthrough: docs/walkthroughs/04-after-the-order.md §3.
     handlers: dict[str, Handler] = dict.fromkeys(record.EVENT_TYPES, record.handler())
     handlers.update(dict.fromkeys(payment.EVENT_TYPES, payment.handler()))
     return EventConsumer(

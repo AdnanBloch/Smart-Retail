@@ -11,6 +11,14 @@ events for one product serialise, and its transitions follow the AST-7 table.
 * Chunk text is hashed; only cache misses reach the embedding provider (D6).
 * Chunks whose hash disappeared are pruned; the rest are upserted.
 * The payload is kept as ``source_document`` for the reindex (AST-D36).
+
+Callers: consumers/product_events.py (index_payload, remove), reindex.py
+``_reindex_one`` (index_payload on the stored document), search/service.py
+``SearchService.hydrate`` (mark_removed) and consumers/worker.py /
+reindex.py (``mark_stale_models``). Nothing here commits. Embeddings go
+through cache_repo.py ``EmbeddingCacheRepo.get_or_embed``; only misses reach
+the ``EmbeddingProvider`` (real class from clients/embeddings.py
+``build_embeddings``). Walkthrough: docs/walkthroughs/05-assistant-and-events.md §A1.
 """
 
 import logging
@@ -68,6 +76,8 @@ class IndexingRepo:
         self.settings = settings
         self.model = settings.active_embedding_model
 
+    # Row lock on index_state: the per-product lock every writer (event, reindex,
+    # hydration removal) takes first, so their version checks cannot interleave.
     async def _state(self, product_id: uuid.UUID) -> IndexState | None:
         return await self.session.scalar(
             select(IndexState).where(IndexState.product_id == product_id).with_for_update()

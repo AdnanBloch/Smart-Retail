@@ -4,6 +4,23 @@ Three ``text`` columns (S4); the database checks the label, never the edge, so
 the edge is checked here. ``transition()`` is the only code that assigns
 ``status``, ``payment_status`` or ``shipment_status`` (I2) — a review check.
 14 of the 81 ordered order-status pairs are legal; the other 67 raise.
+
+The only caller of ``transition`` is ``OrderRepo.advance`` (repo.py). Who asks
+for each order edge:
+
+* every edge out of pending and awaiting_payment, and refunding → failed:
+  ``OrderWorkflow`` through the ``set_order_status`` activity
+  (workflows/activities.py). ``advance`` adds a guard: confirmed needs payment
+  ``succeeded`` and shipment ``created``.
+* confirmed → shipped → delivered: the carrier route, ``ShipmentRepo``
+  (shipment_repo.py ``ORDER_EFFECT``).
+* refunding → refunded: no code writes order status ``refunded`` today; a
+  refunded order ends ``failed`` with payment_status ``refunded``.
+
+Payment: none → pending with awaiting_payment; pending → succeeded in the
+``charge_payment`` activity; → failed or refunded from a decline or
+``OrderRepo.record_refund``. Shipment: none → created in ``create_shipment``;
+later edges from the carrier route.
 """
 
 from collections.abc import Mapping

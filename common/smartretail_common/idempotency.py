@@ -4,6 +4,11 @@ Only the pieces that hold no business rule live here: reading and
 canonicalising the header, and hashing a request body. The claim table and
 its rules belong to the service that owns the aggregate (R8); in Milestone 2
 that is ``order``.
+
+WHO USES IT: order orders/routes.py ``place_order`` calls ``canonical_key``
+and ``request_hash``, then the claim in orders/idempotency_repo.py.
+inventory stock/routes.py uses ``canonical_key`` for the optional key of
+``adjust_stock``.
 """
 
 import hashlib
@@ -30,7 +35,11 @@ class IdempotencyKeyInvalid(BadRequest):
 
 
 def canonical_key(raw: str | None) -> str:
-    """Trimmed; lower-cased when it parses as a UUID. 1-255 printable ASCII."""
+    """Trimmed; lower-cased when it parses as a UUID. 1-255 printable ASCII.
+
+    The client makes the key, once per checkout intent; the server only
+    requires and normalises it. Walkthrough: docs/order-flow-walkthrough.md §1.
+    """
     if raw is None or not raw.strip():
         raise IdempotencyKeyRequired()
     key = raw.strip()

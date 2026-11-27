@@ -5,6 +5,11 @@ always, plus the optional category, merchant and price-snapshot filters — so
 a filtered query still returns up to k (D8). Results are grouped to products
 by their best chunk (D4). When the query cannot be embedded, hybrid and dense
 degrade to the keyword leg with ``degraded = "keyword_only"`` (Q9 (0004)).
+
+Callers: service.py ``SearchService`` (search, similar), chat/agent/graph.py
+``retrieve`` / ``compare`` (via ``deps.search.repo``) and generations/repo.py
+``snapshot`` (similar, for cross-sell). Reads ``product_chunks``, written only by
+indexing_repo.py. Walkthrough: docs/walkthroughs/05-assistant-and-events.md §A2.
 """
 
 import logging

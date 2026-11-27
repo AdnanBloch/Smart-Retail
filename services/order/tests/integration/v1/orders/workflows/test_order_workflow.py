@@ -22,6 +22,7 @@ from app.v1.orders.providers.shipping import FakeShippingProvider
 from app.v1.orders.workflows.activities import OrderActivities
 from app.v1.orders.workflows.client import TemporalOrderWorkflows
 from app.v1.orders.workflows.order_workflow import OrderWorkflow
+from smartretail_common.context import get_request_id
 from smartretail_common.temporal import TemporalClientFactory, business_failure
 from tests.integration.conftest import checkout_body, outbox_rows, place
 
@@ -46,9 +47,15 @@ class FakeInventory:
         self.gate: asyncio.Event | None = None
         self.commit_gate: asyncio.Event | None = None
         self.reserve_calls = 0
+        # (call, request id current in the activity): what the real client sends
+        # as X-Request-ID through ServiceTokenClient.headers.
+        self.request_ids: list[tuple[str, str | None]] = []
+        self.reserve_correlation_id: str | None = None
 
     async def reserve(self, order_id, lines, correlation_id) -> list[str]:
         self.reserve_calls += 1
+        self.reserve_correlation_id = correlation_id
+        self.request_ids.append(("reserve", get_request_id()))
         if self.gate is not None:
             await self.gate.wait()
         existing = [rid for rid, r in self.reservations.items() if r.order_id == str(order_id)]
@@ -66,6 +73,7 @@ class FakeInventory:
         return ids
 
     async def commit(self, reservation_id: str) -> None:
+        self.request_ids.append(("commit", get_request_id()))
         if self.commit_gate is not None:
             await self.commit_gate.wait()
         r = self.reservations[reservation_id]
@@ -76,6 +84,7 @@ class FakeInventory:
         r.status = "committed"
 
     async def release(self, reservation_id: str) -> None:
+        self.request_ids.append(("release", get_request_id()))
         r = self.reservations[reservation_id]
         if r.status in ("released", "expired"):
             return
@@ -213,6 +222,10 @@ async def test_happy_path_confirms(
     assert await payments.charge_count(uuid.UUID(order["order_id"])) == 1
     types = [e["type"] for e in await outbox_rows(database_url)]
     assert types == ["order.created", "payment.succeeded", "order.confirmed"]
+    # Every inventory call carries the checkout request's correlation id.
+    assert inventory.reserve_correlation_id
+    assert {rid for _, rid in inventory.request_ids} == {inventory.reserve_correlation_id}
+    assert [call for call, _ in inventory.request_ids] == ["reserve", "commit"]
 
 
 async def test_insufficient_stock_fails_before_any_charge(
@@ -235,6 +248,8 @@ async def test_decline_releases_stock_exactly_as_it_began(
     assert order["payment"]["status"] == "failed"
     assert inventory.available[variant] == 10
     assert len(payments.calls) == 1  # a declined card is retried zero times
+    # The compensation's release carries the order's correlation id too.
+    assert ("release", inventory.reserve_correlation_id) in inventory.request_ids
     types = [e["type"] for e in await outbox_rows(database_url)]
     assert types == ["order.created", "payment.failed", "order.failed"]
 

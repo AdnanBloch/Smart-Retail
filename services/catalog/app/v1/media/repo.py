@@ -1,5 +1,15 @@
 """Media: URL attach, binary upload, remove (RFC 0004 §3.1.2). Writes bump the root
-product's version (CAT-1) and are audited against the product."""
+product's version (CAT-1) and are audited against the product.
+
+Called by products/routes.py add_media and upload_media, and media/routes.py
+remove_media, through media/dependencies.py media_repo. Every write locks the
+product with products/repo.py lock_for_change and ends with
+after_published_change (a published product gets catalog.product.updated).
+Uploaded media stay ``pending`` here: the publishing workflow's
+``process_media`` step derives the sizes and records them
+(PublishingRepo.record_media). Upload to a published product: hidden until the
+next publish (CAT-Q2). Walkthrough: docs/walkthroughs/02-product-publishing.md §1.
+"""
 
 import logging
 import uuid
@@ -98,6 +108,9 @@ class MediaRepo:
         key = f"products/{product.id}/{media_id.hex}/original.{ext}"
         assert upload.content_type is not None  # check_upload refused anything else
         content_type = upload.content_type.split(";")[0].strip().lower()
+        # storage is a Protocol; the real one is MinioStorage (media/storage.py). Object before
+        # row, so a storage failure records nothing. Walkthrough: docs/walkthroughs/02-product-
+        # publishing.md §1.
         await storage.put(key, upload.data, content_type)
         media = ProductMedia(
             id=media_id,
@@ -113,7 +126,10 @@ class MediaRepo:
         return await self._added(principal, product, media)
 
     async def remove(self, principal: Principal, media_id: uuid.UUID, version: int) -> list[str]:
-        """Removes the row; returns the object keys the caller deletes after commit."""
+        """Removes the row; returns the object keys the caller deletes after commit.
+
+        The caller is media/routes.py remove_media, which calls ``delete_objects``.
+        """
         media = await self.session.scalar(select(ProductMedia).where(ProductMedia.id == media_id))
         if media is None:
             raise MediaNotFound()

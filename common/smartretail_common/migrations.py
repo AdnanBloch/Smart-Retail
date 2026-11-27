@@ -4,6 +4,11 @@
 that carries them, so their DDL is written once here; a migration calls these
 with its ``op``. Kept in step with the ORM models in ``outbox.py`` and
 ``events/dedupe.py`` — each service's schema test compares migrations to models.
+
+WHO USES IT: the Alembic versions of identity (0006_outbox), assistant (0002
+and 0004) and notification (0001). catalog, order and inventory create the
+tables inline in their own migrations and import only ``RELAY_GRANT_SQL``
+from outbox.py, in a separate ``*_outbox_relay_grant`` migration.
 """
 
 from typing import Any

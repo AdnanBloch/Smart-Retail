@@ -3,6 +3,14 @@
 Producers and consumers only *look up* schemas: registration is the job of
 ``make topics`` (``scripts/topics.py``), so a producer can never register a
 schema the compatibility check has not seen (``auto.register.schemas=false``).
+
+``SchemaRegistry`` is a Protocol. The real one is ``HttpSchemaRegistry``,
+built in events/relay.py ``main``, events/consumer.py ``serve``, analytics
+consumers ``__main__.py``, scripts/topics.py and the order lab;
+``InMemorySchemaRegistry`` is for tests. ``SchemaNotRegistered`` raised during
+``AvroCodec.encode`` is not caught as a poison row by the relay, so it fails
+the whole batch (walkthrough 05 §C).
+Walkthrough: docs/walkthroughs/05-assistant-and-events.md §B3.
 """
 
 from typing import Protocol

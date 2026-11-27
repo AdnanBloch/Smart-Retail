@@ -1,4 +1,29 @@
-"""ASGI entry point: ``uvicorn --factory main:create_application``."""
+"""ASGI entry point: ``uvicorn --factory main:create_application``.
+
+Runs as the ``notification`` container (port 8005). Browsers never call it
+directly: the gateway proxies ``/api/v1/notifications/...`` here
+(``UPSTREAM_NOTIFICATION_URL``). URLs are listed in ``app/router.py``.
+
+This is only the HTTP process. The same image also runs two other processes
+that never import this file:
+
+* ``notification-consumer``: ``app/core/consumer.py`` (Kafka → rows → Redis
+  push and e-mail enqueue);
+* ``notification-celery``: ``app/core/celery_app.py`` (e-mail dispatch and the
+  Beat sweeps).
+
+Values put on ``app.state`` here are read by name, so Ctrl-click will not
+lead back to this file:
+
+* ``db``: ``smartretail_common.db.get_session`` (``get_db`` in core/db.py),
+  the session behind every repo ``Depends``; also ``stream/routes.py stream``;
+* ``redis``: ``request.app.state.redis`` in both routes.py files (tickets,
+  stream slots, the ack rate limit, unread-count publish);
+* ``hub``: the one ``FanoutHub`` (stream/fanout.py), used by
+  ``stream/routes.py stream``;
+* ``verifier``: ``smartretail_common.auth.current_principal`` (every
+  ``Depends(current_principal)`` / ``require_admin``).
+"""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager

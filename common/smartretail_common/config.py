@@ -3,6 +3,11 @@
 Settings are read from the environment only. Validation happens when the
 settings object is built at import time, so a missing variable fails the
 container at start-up rather than on first use.
+
+WHO USES IT: each service's app/core/config.py ``Settings`` subclasses these
+(every service except gateway and analytics also mixes in
+``DatabaseSettings``). The JWT fields are read by auth.py
+``JwtVerifier.from_settings``, which each service's main.py calls.
 """
 
 from pydantic_settings import BaseSettings, SettingsConfigDict

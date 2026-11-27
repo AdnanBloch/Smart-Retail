@@ -8,6 +8,15 @@ rolled back left no row and is handled again.
 
 Importing this module registers the table on the shared ``Base.metadata``,
 so only consuming services (that import it from ``app/models.py``) carry it.
+
+WHO CALLS IT: events/consumer.py ``EventConsumer._attempt`` calls
+``store.run`` for every decoded message that has a handler. inventory,
+notification and assistant use ``PostgresDedupeStore``, built by
+``EventConsumer.__post_init__`` from the sessionmaker; analytics passes its
+own ``MongoDedupeStore`` (analytics app/v1/metrics/consumers/dedupe.py).
+``sweep`` runs from a Celery Beat task in inventory and notification
+(app/core/tasks.py) and assistant (app/core/tasks/maintenance.py).
+Walkthrough: docs/walkthroughs/04-after-the-order.md §1.
 """
 
 import uuid
@@ -42,6 +51,7 @@ class ProcessedEvent(Base):
 Handler = Callable[[Envelope, Any], Awaitable[None]]
 
 
+# A Protocol: the real classes are PostgresDedupeStore below and analytics' MongoDedupeStore.
 class DedupeStore(Protocol):
     """Where a consumer group records the events it has handled, and the
     transaction its handler runs in (RFC 0001 §3.1.1.1: "analytics supplies a
@@ -60,6 +70,9 @@ class PostgresDedupeStore:
         self.sessionmaker = sessionmaker
 
     async def run(self, group: str, envelope: Envelope, handler: Handler) -> str:
+        # One transaction: the claim row and the handler's writes commit together.
+        # A concurrent redelivery waits on the claim's unique key, then sees a
+        # conflict and returns "duplicate".
         async with self.sessionmaker() as session, session.begin():
             if not await claim(session, group, envelope):
                 return "duplicate"

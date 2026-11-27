@@ -5,6 +5,10 @@
   replay a projection over ``raw_events`` (``backfill_repo``).
 
 CLI only, never an HTTP endpoint: replaying events through an API is a footgun.
+
+Run by ``make analytics-indexes`` and ``make analytics-backfill`` (a one-off
+``analytics`` container). Next: models.py ``ensure_indexes`` or
+backfill_repo.py ``backfill``.
 """
 
 import argparse

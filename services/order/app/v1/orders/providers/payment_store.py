@@ -12,6 +12,10 @@ Both follow two rules:
 - ``record`` stores a result only if none is stored yet, and returns whichever
   result is stored afterwards. The first writer wins, so two replicas racing
   on one key both return the same charge.
+
+Called only by ``FakePaymentProvider`` (payment.py). The worker builds it with
+``PostgresPaymentStore(db)`` in workflows/worker.py ``run``; the provider's own
+default, ``InMemoryPaymentStore``, is what unit tests get.
 """
 
 import uuid

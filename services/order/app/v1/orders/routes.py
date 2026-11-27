@@ -3,6 +3,13 @@
 ``POST /orders`` returns ``202``: the order exists and is addressable, its
 lifecycle is asynchronous (B9). ``/merchant`` is declared before ``/{id}``,
 and ``{id}`` is a UUID, so ``merchant`` is never parsed as an id.
+
+Called by the gateway (services/gateway/app/proxy/routing.py route table,
+which also checks the role first). Every route here is thin: the work is in
+``OrderRepo`` (repo.py), ``ShipmentRepo`` (shipment_repo.py) or, for the saga,
+in ``OrderWorkflow`` on order-worker. The ``Depends(...)`` arguments are
+factories: role guards in app/core/dependencies.py, repos and clients in
+app/v1/orders/dependencies.py.
 """
 
 import uuid
@@ -86,6 +93,15 @@ async def place_order(
     catalog: CatalogClient = Depends(catalog_client),
     workflows: TemporalOrderWorkflows = Depends(order_workflows),
 ) -> JSONResponse:
+    """Checkout: three short transactions, then the workflow start, then 202.
+
+    The ``Idempotency-Key`` header is made by the client, once per checkout
+    intent, and reused on every retry; the server only requires it, scopes it
+    to the user and binds it to the body hash. Nothing of the saga runs in this
+    request: it runs in ``OrderWorkflow`` on order-worker.
+
+    Walkthrough: docs/order-flow-walkthrough.md §1 (the key), §3-§7 (this call), §8 (after it).
+    """
     key = canonical_key(idempotency_key)
     placement = await repo.place(
         principal,
@@ -158,7 +174,15 @@ async def cancel_order(
     repo: OrderRepo = Depends(order_repo),
     workflows: TemporalOrderWorkflows = Depends(order_workflows),
 ) -> CancellationOut:
-    """Signals the workflow; the cancellation completes asynchronously."""
+    """Signals the workflow; the cancellation completes asynchronously.
+
+    ``OrderRepo.request_cancellation`` refuses a final order (409), queries the
+    workflow's stage and refuses past the cancellable point (409), then sends the
+    ``request_cancellation`` signal (workflows/client.py). The refund, release and
+    ``cancelled`` status are done later by ``OrderWorkflow._cancellation``, so the
+    status returned here is still the old one.
+    Walkthrough: docs/order-flow-walkthrough.md §12.
+    """
     order = await repo.request_cancellation(
         principal, order_id, body.reason if body else None, workflows
     )
@@ -172,7 +196,13 @@ async def simulate_carrier(
     principal: Principal = Depends(require_admin),
     repo: ShipmentRepo = Depends(shipment_repo),
 ) -> ShipmentUpdateOut:
-    """Test-only carrier simulation; the signed webhook replaces it in Milestone 3."""
+    """Test-only carrier simulation; the signed webhook replaces it in Milestone 3.
+
+    Carrier updates after the saga ends come only through here, not through the
+    workflow: ``ShipmentRepo.apply_carrier_update`` → ``OrderRepo.advance``, which
+    writes the ``shipment.status_changed`` outbox row (consumed by notification
+    and analytics). Walkthrough: docs/walkthroughs/04-after-the-order.md §2.
+    """
     update = await repo.apply_carrier_update(
         order_id,
         body.status,
@@ -199,7 +229,11 @@ async def order_workflow(
     repo: OrderRepo = Depends(order_repo),
     workflows: TemporalOrderWorkflows = Depends(order_workflows),
 ) -> WorkflowOut:
-    """Diagnosis without opening the Temporal UI."""
+    """Diagnosis without opening the Temporal UI.
+
+    ``TemporalOrderWorkflows.describe`` (workflows/client.py) combines Temporal's
+    describe with the ``get_state`` query, answered by ``OrderWorkflow.get_state``.
+    """
     order = await repo.get_any(order_id)
     if order.workflow_id is None:  # pragma: no cover - every order is given one
         raise OrderNotFound()

@@ -76,7 +76,14 @@ async def test_orders_over_time_and_confirmation_rate(client, callers, consumer)
 
 
 async def test_daily_buckets_compose_into_weeks(client, callers, consumer) -> None:
-    monday = datetime(2026, 10, 12, 10, tzinfo=UTC)
+    # Relative to today: the consumer skips events older than 29 days as stale
+    # (ANL-2), so fixed dates would stop counting once they age out.
+    today = datetime.now(UTC).replace(hour=10, minute=0, second=0, microsecond=0)
+    monday = today - timedelta(days=today.weekday() + 14)  # the Monday two weeks back
+    week1, week2 = (
+        f"{d.isocalendar().year}-W{d.isocalendar().week:02d}"
+        for d in (monday, monday + timedelta(days=7))
+    )
     items = [f.item(f.uid(), f.uid(), 1, "10")]
     await deliver(
         consumer,
@@ -84,17 +91,22 @@ async def test_daily_buckets_compose_into_weeks(client, callers, consumer) -> No
         f.envelope("order.created", f.order_created(items), occurred_at=monday + timedelta(days=6)),
         f.envelope("order.created", f.order_created(items), occurred_at=monday + timedelta(days=7)),
     )
-    params = {"from": "2026-10-01", "to": "2026-11-01", "granularity": "week"}
+    params = {
+        "from": monday.date().isoformat(),
+        "to": (monday + timedelta(days=13)).date().isoformat(),
+        "granularity": "week",
+    }
     body = (await get(client, "/orders", callers.admin, **params)).json()
     assert [(p["period"], p["orders_created"]) for p in body["series"]] == [
-        ("2026-W42", 2),
-        ("2026-W43", 1),
+        (week1, 2),
+        (week2, 1),
     ]
     assert body["series"][0]["confirmation_rate"] == "0.0000"
     month = (
         await get(client, "/orders", callers.admin, **{**params, "granularity": "month"})
     ).json()
-    assert [(p["period"], p["orders_created"]) for p in month["series"]] == [("2026-10", 3)]
+    # The two weeks may span a month boundary: the total is what must hold.
+    assert sum(p["orders_created"] for p in month["series"]) == 3
 
 
 async def test_revenue_and_average_order_value(client, callers, consumer) -> None:

@@ -1,4 +1,13 @@
-"""``/api/v1/search/*`` (RFC 0009 §3.1.2.1; role matrix §3.1.2.2)."""
+"""``/api/v1/search/*`` (RFC 0009 §3.1.2.1; role matrix §3.1.2.2).
+
+Mounted by app/router.py under ``/api/v1/search``; the gateway forwards here.
+``/semantic`` and ``/similar``: ``Depends(search_service)`` (dependencies.py)
+gives service.py ``SearchService``, which calls repo.py ``SearchRepo`` and then
+hydration.py ``Hydrator``. ``/index/reindex`` sends task ``RUN_REINDEX`` by name
+through ``request.app.state.enqueue`` (core/celery_app.py ``enqueue``); it runs in
+``assistant-celery``: search/tasks/maintenance.py ``run_reindex`` → reindex.py.
+Walkthrough: docs/walkthroughs/05-assistant-and-events.md §A2.
+"""
 
 import uuid
 from datetime import UTC, datetime
@@ -150,6 +159,8 @@ async def reindex(
         scope = ReindexScope(merchant_id=raw.merchant_id)
     else:
         scope = ReindexScope()
+    # Best-effort early 409. The task itself takes the advisory lock and returns
+    # quietly if another full run got there first (reindex.py run_reindex).
     if scope.full and await reindex_running(session):
         raise ReindexRunning()
     job_id = uuid.uuid4()

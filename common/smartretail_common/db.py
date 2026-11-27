@@ -2,6 +2,14 @@
 
 One engine per process, created lazily. Services open one transaction per
 use case in the service layer with ``async with session.begin():``.
+
+WHO USES IT: each Postgres service's app/core/db.py ``create_database``
+builds the ``Database``; main.py stores it on ``app.state.db``, which
+``get_session`` reads (app/core/db.py re-exports it as ``get_db`` for
+``Depends``). Workers, consumers and Celery tasks build their own with
+``create_database`` and use ``db.sessionmaker`` directly. ``Base`` carries
+every model, including outbox.py ``OutboxEvent`` and events/dedupe.py
+``ProcessedEvent``.
 """
 
 import uuid

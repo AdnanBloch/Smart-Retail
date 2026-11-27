@@ -6,6 +6,14 @@ Events: ``status`` ``generating`` → ``token``… → ``usage`` → ``done`` wi
 filter. A provider failure before the first token is an ``error`` event (or
 ``503`` for ``/generate/sync``); after it, an ``error`` event and nothing is
 stored; a disconnect cancels the provider stream and stores nothing.
+
+Built once in main.py as ``app.state.generator``; called by generations/
+routes.py ``generate`` (SSE, via core/sse.py ``pump``) and ``generate_sync``.
+``self.provider`` is the ``LLMProvider`` Protocol: the real class comes from
+core/clients/llm.py ``build_llm`` (``ScriptedProvider`` unless
+``LLM_PROVIDER=anthropic``). The write is generations/repo.py
+``GenerationRepo.insert``. The bulk path does not use this class: it is
+bulk_repo.py ``run_bulk_job``.
 """
 
 import logging
@@ -59,6 +67,8 @@ class Generator:
     ) -> GenerationOutcome:
         started = time.monotonic()
         outcome = GenerationOutcome(generation_id=uuid.uuid4())
+        # Short read-only session for the prompt; no transaction is held open
+        # while the provider streams.
         async with self.db.sessionmaker() as session:
             request, prompt_version = await build_request(
                 PromptRepo(session, self.settings.prompts_dir), self.settings, snap, params
@@ -114,6 +124,7 @@ class Generator:
             prompt_version=prompt_version,
             correlation_id=correlation_id,
         )
+        # One commit: generation row + budget charge + assistant.interaction outbox row.
         async with self.db.sessionmaker() as session, session.begin():
             generation, filtered = await GenerationRepo(session, self.settings).insert(record)
             outcome.content = generation.content

@@ -4,6 +4,13 @@
 ``order.cancelled``, ``shipment.status_changed`` and ``inventory.stockout``
 share one thin handler: the per-type differences are data in
 ``notifications/utils.py`` and the templates, not code paths.
+
+Registered in core/consumer.py ``build`` (handler dict keyed by these event
+types). ``EventConsumer`` calls ``handle`` through
+``PostgresDedupeStore.run`` (smartretail_common/events/dedupe.py) with the
+session of its open transaction, after the ``processed_events`` claim; the
+handler never commits. The real work: recording_repo.py ``RecordingRepo.record``.
+Walkthrough: docs/walkthroughs/04-after-the-order.md §3.
 """
 
 from sqlalchemy.ext.asyncio import AsyncSession

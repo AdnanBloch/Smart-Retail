@@ -46,7 +46,8 @@ class Notification(UUIDPrimaryKey, CreatedAt, Base):
         Index("ix_notifications_user_id_seq", "user_id", "seq"),
         Index("ix_notifications_user_id_created_at", "user_id", text("created_at DESC")),
         Index("ix_notifications_correlation_id", "correlation_id"),
-        # The promoter's only query, over a normally near-empty set.
+        # The promoter's only query, over a normally near-empty set. Not built yet:
+        # no code writes promoted_at (RFC 0007's promote_undelivered_notifications).
         Index(
             "ix_notifications_promotable",
             "created_at",

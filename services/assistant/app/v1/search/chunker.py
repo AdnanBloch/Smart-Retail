@@ -10,6 +10,9 @@
   end beyond it, and the plan says so (the caller logs it).
 
 Token counts are approximate (:mod:`app.core.tokens`, AST-D33).
+
+Called by indexing_repo.py ``IndexingRepo.index_payload``; ``content_hash`` is
+also the embedding-cache key used by repo.py ``SearchRepo.query_vector``.
 """
 
 import hashlib

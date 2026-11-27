@@ -2,6 +2,10 @@
 
 ``/health`` checks nothing external. ``/health/ready`` runs each check and
 returns 503 if any fails.
+
+WHO USES IT: each service's app/health/routes.py builds the router with its
+own checks (``database_check``; notification adds Redis, identity its signing
+key, analytics Mongo). The gateway has its own health routes.
 """
 
 import asyncio

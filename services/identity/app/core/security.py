@@ -1,4 +1,18 @@
-"""Password hashing and the signing key ring (RFC 0003 IDN-1, IDN-2, IDN-5)."""
+"""Password hashing and the signing key ring (RFC 0003 IDN-1, IDN-2, IDN-5).
+
+Both objects are built once in main.py and kept on ``app.state``:
+
+* ``PasswordHasher`` is used by ``RegistrationRepo``, ``AuthenticationRepo``,
+  ``ClientCredentialsRepo`` (app/v1/auth/) and ``UserRepo`` (app/v1/users/).
+  app/seed.py builds its own.
+* ``KeyRing`` signs every token through ``TokenRepo`` (app/v1/auth/token_repo.py)
+  and is served as the JWKS by app/v1/auth/routes.py ``jwks``. Other services
+  verify with those public keys (``JwtVerifier`` in ``smartretail_common.auth``).
+
+Refresh tokens are not JWTs: only their SHA-256 is stored, so the raw value
+exists only in the response. Walkthrough:
+docs/walkthroughs/01-gateway-and-identity.md §3.
+"""
 
 import hashlib
 import json

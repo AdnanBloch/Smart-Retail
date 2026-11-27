@@ -2,6 +2,12 @@
 
 ``analytics`` uses PyMongo's native asyncio client (``AsyncMongoClient``,
 ANL-D28); Motor, which RFC 0008 originally named, is end-of-life.
+
+``in_transaction`` is the one write path: ``MongoDedupeStore.run`` (live
+consumer and backfill), ``DlqObserver._observe`` and
+``reconcile_repo.reconcile_day`` use it. ``mongo_errors`` turns an unreachable
+server into ``MongoUnavailable``: the API answers 503 and the consumers wait
+and retry the same message instead of dead-lettering it.
 """
 
 from collections.abc import AsyncIterator, Awaitable, Callable

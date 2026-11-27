@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>SmartRetail · Review lab</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="style.css">
+  <!-- Markdown rendering for the Guide tab. Offline, the guide shows as plain text. -->
+  <script src="https://cdn.jsdelivr.net/npm/marked@12/marked.min.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>SmartRetail lab</h1>
+  <span class="sub">every flow · real API · traced to the code</span>
+  <span id="health"></span>
+  <nav id="tools"></nav>
+</header>
+
+<main>
+  <!-- left: the shop -->
+  <section id="shop">
+    <div class="card">
+      <h2>1 · Sign in</h2>
+      <div class="row">
+        <select id="who">
+          <option value="customer1@smartretail.local">customer1</option>
+          <option value="customer2@smartretail.local">customer2</option>
+        </select>
+        <input id="pw" type="password" value="change-me-demo-password" title="SEED_DEMO_PASSWORD">
+        <button id="login">Sign in</button>
+      </div>
+      <div class="row">
+        <input id="admin-email" value="admin@smartretail.local">
+        <input id="admin-pw" type="password" value="change-me-admin-password" title="SEED_ADMIN_PASSWORD">
+        <button id="login-admin" class="ghost">Admin</button>
+      </div>
+      <div class="row">
+        <select id="merchant-email">
+          <option value="merchant1@smartretail.local">merchant1</option>
+          <option value="merchant2@smartretail.local">merchant2</option>
+        </select>
+        <button id="login-merchant" class="ghost">Merchant</button>
+        <span class="hint">same demo password</span>
+      </div>
+      <p class="hint" id="whoami">Not signed in. Admin adds the workflow endpoint, carrier buttons and analytics; merchant adds catalog and stock.</p>
+    </div>
+
+    <div class="card">
+      <h2>2 · Products <input id="filter" placeholder="filter by name or SKU"></h2>
+      <div id="products" class="scroll"></div>
+    </div>
+
+    <div class="card">
+      <h2>3 · Cart and checkout</h2>
+      <div id="cart"></div>
+      <div class="grid2">
+        <label>Saga scenario
+          <select id="scenario"></select>
+        </label>
+        <label>payment_method
+          <input id="token" value="tok_ok">
+        </label>
+        <label>postal_code
+          <input id="postcode" value="10001">
+        </label>
+        <label>X-Client-Id
+          <input id="client-id" value="order-lab">
+        </label>
+      </div>
+      <p class="hint" id="scenario-help"></p>
+
+      <div class="idem">
+        <div><b>Idempotency-Key for this checkout</b> <span class="hint">(made by the client, see Guide §1)</span></div>
+        <code id="idem-key">— none yet: created on the first “Place order” —</code>
+        <div id="idem-row" class="hint"></div>
+      </div>
+
+      <div class="buttons">
+        <button id="place" class="primary" title="Sends the cart with this checkout's key">Place order</button>
+        <button id="retry" title="Same key, same body: what a client does after a timeout">Retry (same key)</button>
+        <button id="lost" title="Sends, pretends the response was lost, then retries">Lost response → retry</button>
+        <button id="double" title="Two requests at once with the same key">Double click ×2</button>
+        <button id="burst" title="Five requests at once with the same key">Burst ×5</button>
+        <button id="reuse" title="Same key, quantity +1: the server must refuse">Same key, other body</button>
+        <button id="newkey" title="A fresh key for the same cart: a second order">New key, same cart</button>
+        <button id="nokey" title="No Idempotency-Key header">No key</button>
+        <button id="cancel-race" title="tok_flaky_2 then cancel while the charge retries">Place + cancel while charging</button>
+      </div>
+      <p class="hint" id="expect"></p>
+    </div>
+
+    <div class="card" id="flow-card">
+      <h2>4 · Other flows</h2>
+      <p class="hint">Each button calls the real API through the gateway. Every call lands in the HTTP log with a <b>Trace</b> button.</p>
+      <div id="flow-actions"></div>
+      <div id="flow-status" class="hint"></div>
+      <div id="flow-result" class="hint"></div>
+    </div>
+  </section>
+
+  <!-- right: what happened -->
+  <section id="observe">
+    <div class="tabs">
+      <button data-tab="review" class="on">Review &amp; failure lab</button>
+      <button data-tab="trace">Order trace</button>
+      <button data-tab="xtrace">Request trace</button>
+      <button data-tab="requests">HTTP log</button>
+      <button data-tab="kafka">Kafka (all topics)</button>
+      <button data-tab="workflows">Temporal (all)</button>
+      <button data-tab="guide">Guide</button>
+    </div>
+
+    <div id="tab-review" class="tab on">
+      <div class="row" id="flow-pick"></div>
+      <div id="review"></div>
+    </div>
+
+    <div id="tab-xtrace" class="tab">
+      <p class="hint">Everything one request caused, in every service: found by its <code>X-Request-ID</code>
+        (the correlation id on outbox rows, Kafka envelopes and workflow input) and by the ids in the request.
+        Press <b>Trace</b> on any entry of the HTTP log.</p>
+      <div id="xtrace"></div>
+    </div>
+
+    <div id="tab-workflows" class="tab">
+      <div class="row">
+        <select id="wf-type">
+          <option value="">every workflow type</option>
+          <option>OrderWorkflow</option>
+          <option>ProductPublishingWorkflow</option>
+        </select>
+        <button id="wf-refresh" class="ghost">↻</button>
+        <span class="hint">Recent executions from Temporal's visibility store. Click one to open it in Temporal UI.</span>
+      </div>
+      <div id="workflows"></div>
+    </div>
+
+    <div id="tab-trace" class="tab">
+      <div class="row">
+        <button id="refresh-orders" class="ghost">↻ My orders</button>
+        <label class="inline"><input type="checkbox" id="auto" checked> auto-refresh</label>
+        <span class="hint">Click an order to trace it. Click a code link to open VS Code at that line.</span>
+      </div>
+      <div id="orders" class="scroll short"></div>
+      <div id="order-head"></div>
+      <div class="subtabs">
+        <button data-sub="steps" class="on">Steps</button>
+        <button data-sub="rows">Database rows</button>
+        <button data-sub="temporal">Temporal history</button>
+        <button data-sub="events">Kafka events</button>
+      </div>
+      <div id="sub-steps" class="sub on"></div>
+      <div id="sub-rows" class="sub"></div>
+      <div id="sub-temporal" class="sub"></div>
+      <div id="sub-events" class="sub"></div>
+    </div>
+
+    <div id="tab-requests" class="tab">
+      <p class="hint">Every call the page made, newest first. Watch <code>Idempotency-Key</code>,
+        <code>Idempotency-Replayed</code> and <code>Retry-After</code>.</p>
+      <div id="log"></div>
+    </div>
+
+    <div id="tab-kafka" class="tab">
+      <div class="row">
+        <input id="kfilter" placeholder="filter: topic, event type, order id">
+        <span class="hint" id="kstate"></span>
+      </div>
+      <div id="kafka"></div>
+    </div>
+
+    <div id="tab-guide" class="tab">
+      <div class="row"><select id="doc-pick"></select> <a id="doc-vscode" class="hint" href="#">open in VS Code</a></div>
+      <div id="guide" class="md">Loading…</div>
+    </div>
+  </section>
+</main>
+
+<script src="app.js"></script>
+<script src="flows.js"></script>
+</body>
+</html>

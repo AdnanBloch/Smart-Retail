@@ -10,6 +10,12 @@ The per-topic effects are RFC 0008 §3.1.2.4, corrected to the payloads the
 producers actually emit (ANL-D31): order lines are ``items[]``, ``order.failed``
 carries ``merchant_ids[]``, reasons are nullable (→ ``"unknown"``), and only
 ``depleted``/``reservation_refused`` stockout triggers count as stockouts.
+
+Callers: consumers/__init__.py ``rollup_handler`` (``apply``, live),
+reconcile_repo.py ``recompute`` (``apply`` + ``fold``), backfill_repo.py
+(``PROJECTIONS``) and consumers/dlq_observer.py (``failure``). Updates are
+``$inc``, ``$set`` and ``$max`` upserts, so the order in which events arrive
+does not change the totals. Walkthrough: docs/walkthroughs/04-after-the-order.md §4.
 """
 
 import json
@@ -314,6 +320,8 @@ def _assistant(env: Envelope, ctx: RollupContext) -> list[Op]:
     return ops
 
 
+# The live per-event-type dispatch (read by ``apply``). The consumer's handler
+# dict sends every type to one handler, so this is where each type's code is.
 LIVE: dict[str, Projection] = {
     "identity.user.registered": _user_registered,
     "catalog.product.published": _product_published,

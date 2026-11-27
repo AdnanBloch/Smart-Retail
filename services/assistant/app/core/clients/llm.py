@@ -11,6 +11,15 @@
   counts (:mod:`app.core.tokens`) at zero cost.
 
 Used by chat/ and generations/, so it lives in ``core/clients`` (AST-D29).
+
+Ctrl-click on ``provider.complete`` / ``provider.stream`` lands on the
+``LLMProvider`` Protocol below (bodies are ``...``). The real object is built
+by ``build_llm`` at the bottom of this file: in main.py (``app.state.llm``, passed
+to chat/agent/turn.py ``ChatTurn`` and generations/service.py ``Generator``) and
+in generations/tasks/bulk.py for the Celery worker.
+
+Failures: ``LLMUnavailable`` (core/errors.py, a ``DependencyUnavailable``:
+timeout, 429, 5xx) may be retried; ``LLMError`` (other 4xx) is final.
 """
 
 import asyncio
@@ -288,6 +297,9 @@ class ScriptedProvider:
         yield LLMResult(text, prompt_tokens, completion_tokens, self.name, finish)
 
 
+# LLMProvider is a Protocol; this picks the real one from LLM_PROVIDER (scripted by default).
+# Called by main.py and generations/tasks/bulk.py.
+# Walkthrough: docs/walkthroughs/05-assistant-and-events.md §A3.
 def build_llm(settings: Settings) -> LLMProvider:
     if settings.llm_provider == "anthropic":  # pragma: no cover - needs a real key
         assert settings.anthropic_api_key is not None  # Settings refuses otherwise

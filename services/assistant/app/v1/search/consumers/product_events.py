@@ -5,6 +5,11 @@ consumer base: the ``processed_events`` claim and these effects share one
 transaction (S13). An embedding-provider outage raises
 ``EmbeddingUnavailable`` (a ``DependencyUnavailable``), so the base waits
 and the event stays in Kafka instead of being dead-lettered (RFC 0001 §3.1.1.5).
+
+Wired by worker.py ``build`` (handler dict keyed by event type). The session
+passed in is the consumer base's: the handler must not commit; the base commits
+after it returns. Next: indexing_repo.py ``IndexingRepo.index_payload`` /
+``IndexingRepo.remove``.
 """
 
 import logging

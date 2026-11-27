@@ -28,6 +28,7 @@ class StockItem(UUIDPrimaryKey, Timestamps, Base):
     __tablename__ = "stock_items"
     __table_args__ = (
         # I1: the last line of defence against oversell, even for an unlocked writer.
+        # A violation (SQLSTATE 23514) becomes 409 stock-constraint-violated in locking.py.
         CheckConstraint("on_hand >= reserved AND reserved >= 0", name="quantities"),
         Index("ix_stock_items_product_id", "product_id"),
         Index("ix_stock_items_merchant_id", "merchant_id"),
@@ -39,6 +40,8 @@ class StockItem(UUIDPrimaryKey, Timestamps, Base):
     merchant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     sku: Mapped[str] = mapped_column(Text, nullable=False)
     on_hand: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    # A counter beside the held reservations rows (INV-D32), so the CHECK above can
+    # see it; drift is detected daily by reconcile.py.
     reserved: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     # I2: generated, so no caller can define it differently.
     available: Mapped[int] = mapped_column(

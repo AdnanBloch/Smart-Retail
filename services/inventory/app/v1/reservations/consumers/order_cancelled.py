@@ -5,6 +5,14 @@ before it emits the event: normally every reservation is already released and
 this is a no-op. It matters when an order is cancelled by a path that did not
 release (an operator, a future admin tool), so no stock stays held until the
 expiry sweep.
+
+Producer: order's ``OrderRepo.advance`` writes the outbox row when an order becomes
+``cancelled``; outbox-relay publishes it. Caller: ``inventory-consumer``, which finds
+``handle`` by event type in the dict in ``app/core/consumer.py`` and runs it inside the
+``processed_events`` claim transaction (``PostgresDedupeStore``), so a redelivery is
+skipped. ``release_for_order`` never commits; lock contention raises
+``InventoryContended``, which the consumer base waits on and retries without counting
+an attempt. Walkthrough: docs/walkthroughs/03-inventory.md §5.
 """
 
 import uuid

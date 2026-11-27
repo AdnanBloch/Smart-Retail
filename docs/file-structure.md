@@ -48,7 +48,8 @@ SmartRetail/
 ├── ops/                   # infrastructure config (§7)
 ├── scripts/               # developer scripts (§7)
 ├── tools/
-│   └── review_explorer/   # review UI over docs/ and the code (`make review-ui`, §7)
+│   ├── review_explorer/   # review UI over docs/ and the code (`make review-ui`, §7)
+│   └── order_lab/         # review lab: every flow, failure cases, request tracer (`make lab`, §7)
 └── tests/
     └── e2e/               # end-to-end tests through the gateway (§7)
 ```
@@ -70,6 +71,8 @@ docs/
 ├── messaging-and-consistency.md   # Kafka partitioning, commit/retry, dedupe, atomicity, why each tool
 ├── business-flows.md              # every business flow end to end, with failure paths
 ├── architecture-diagrams.md       # top-level diagram + one component diagram per service
+├── order-flow-walkthrough.md      # one checkout through the code, step by step (pairs with `make lab`)
+├── walkthroughs/                  # every other flow through the code; README lists the indirections
 ├── reviews/
 │   ├── mentor-reviews.md          # every mentor review and what it changed
 │   └── 2026-10-13-mentor-review.md  # full record of the 2026-10-13 review (version-first layout)
@@ -365,9 +368,15 @@ tests/
     └── test_smoke.py          # Milestone 1 journey through the gateway
 
 tools/
-└── review_explorer/           # `make review-ui`: browse decisions, rules, flows and failure cases
-    ├── build.py               # parses docs/ and scans the code into site/data.js (stdlib only)
-    └── site/                  # static page: index.html, app.js, style.css
+├── review_explorer/           # `make review-ui`: browse decisions, rules, flows and failure cases
+│   ├── build.py               # parses docs/ and scans the code into site/data.js (stdlib only)
+│   └── site/                  # static page: index.html, app.js, style.css
+└── order_lab/                 # `make lab`: every flow, failure cases, order and request tracers
+    ├── server.py              # stdlib HTTP server: gateway proxy, read-only DB rows, Temporal, Kafka tail, trace
+    ├── steps.py               # each checkout step mapped to its code and to docs/order-flow-walkthrough.md
+    ├── flows.py               # per flow: review hints, debug screens, failure cases
+    ├── doclinks.py            # `make doc-links`: re-point walkthrough code links after code moves
+    └── site/                  # static page: index.html, app.js (checkout), flows.js (everything else), style.css
 ```
 
 Unit and integration tests live inside each package (`common/tests/`,

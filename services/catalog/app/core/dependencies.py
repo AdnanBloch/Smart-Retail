@@ -1,6 +1,8 @@
 """Cross-entity FastAPI dependencies: role guards and the optional caller.
 
-Each entity's ``dependencies.py`` builds its repos.
+Each entity's ``dependencies.py`` builds its repos. The guards come from
+smartretail_common.auth: they verify the bearer token with
+``app.state.verifier`` (set in main.py) and check the role claim.
 """
 
 from fastapi import Request

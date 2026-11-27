@@ -1,4 +1,9 @@
-"""``/api/v1/users``: self-service and admin user management (RFC 0003 §3.1.2)."""
+"""``/api/v1/users``: self-service and admin user management (RFC 0003 §3.1.2).
+
+``Depends(user_repo)`` is the factory in app/v1/users/dependencies.py; the work
+is in app/v1/users/repo.py ``UserRepo``. Role guards come from
+``smartretail_common.auth`` via app/core/dependencies.py.
+"""
 
 import uuid
 

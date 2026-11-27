@@ -38,6 +38,9 @@ class Failed:
 AdapterResult = Sent | Failed
 
 
+# A Protocol: ``send`` here has no body. The real classes are EmailLogAdapter
+# (adapters/email_log.py) and SmsLogAdapter (adapters/sms_log.py), built in
+# adapters/__init__.py ``registry``.
 class NotificationAdapter(Protocol):
     channel: NotificationChannel
 

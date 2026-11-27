@@ -4,6 +4,11 @@ Both streaming endpoints (chat and generate) produce typed events through a
 producer task; :func:`pump` turns its queue into SSE text, interleaving a
 keep-alive comment while the producer is quiet and noticing a client
 disconnect, which cancels the producer (so the provider stream stops costing).
+
+Called by chat/routes.py ``chat`` (producer: chat/agent/turn.py ``ChatTurn.run``)
+and generations/routes.py ``generate`` (producer: generations/service.py
+``Generator.run``). ``/chat/sync`` does not use ``pump``: it passes its own
+``emit`` that collects the events into a list.
 """
 
 import asyncio

@@ -4,6 +4,11 @@ The cursor is the device's replay floor (C22). It is advanced only by the ack
 (C23), never past the newest *settled* ``seq`` — a row older than the
 visibility window — so a high ack cannot strand a lower ``seq`` still in
 flight (the visibility trap, I5).
+
+Callers: catchup.py ``open_stream`` (``get``, ``cold_start``, ``touch``),
+notifications/delivery_report_repo.py ``DeliveryReportRepo.ack``
+(``advance``) and stream/tasks/maintenance.py (``sweep``). Only ``sweep``
+commits; the others run inside their caller's transaction.
 """
 
 import uuid

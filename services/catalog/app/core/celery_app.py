@@ -4,6 +4,12 @@ RFC 0001 §3.1.1.4. One queue, ``catalog.media``, for image processing. Results 
 waiting publishing activity over RabbitMQ (``rpc://``): only the sender reads
 a result, which is exactly the rpc backend's model, so no result store is
 needed (PLT-D43). No Beat: catalog has no scheduled job yet.
+
+Sender: media/tasks/process.py CeleryMediaJobs, inside the ``process_media``
+activity in catalog-worker, sends ``smartretail.catalog.process_media`` by name.
+make_celery routes every ``smartretail.catalog.*`` task to this queue. The task
+body is media/tasks/jobs.py process_media, run by the catalog-celery container.
+Walkthrough: docs/walkthroughs/02-product-publishing.md §3.
 """
 
 import os

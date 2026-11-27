@@ -1,5 +1,15 @@
 """``/api/v1/products``: browse, lifecycle, history, and the product's variants and
-media collections (RFC 0004 §3.1.2)."""
+media collections (RFC 0004 §3.1.2).
+
+Reached through the gateway (route table: gateway/app/proxy/routing.py); the
+token and role are checked again here by ``require_*`` / ``optional_principal``
+(core/dependencies.py, from smartretail_common.auth).
+Handlers only parse and shape: the work is in the repo each ``Depends(...)``
+factory builds (products/, variants/, media/ ``dependencies.py``):
+ProductRepo (repo.py), ListingRepo (listing_repo.py), PublishingRepo
+(publishing_repo.py), VariantRepo, MediaRepo. Publishing goes on in a Temporal
+workflow: see change_status. Walkthrough: docs/walkthroughs/02-product-publishing.md §1-§2.
+"""
 
 import uuid
 from decimal import Decimal
@@ -110,7 +120,11 @@ async def get_product(
     principal: Principal | None = Depends(optional_principal),
     repo: ProductRepo = Depends(product_repo),
 ) -> ProductDetail:
-    """Also the order validate/snapshot call (A13): served from the primary, uncached."""
+    """Also the order validate/snapshot call (A13): served from the primary, uncached.
+
+    Called over HTTP by order (orders/clients/catalog.py CatalogClient.get_product,
+    at checkout) and assistant (core/clients/catalog.py CatalogClient.get_product).
+    """
     product = await repo.get(product_id, principal)
     manages = access.is_admin(principal) or access.is_owner(principal, product)
     return ProductDetail.from_product(product, all_media=manages)
@@ -154,6 +168,9 @@ async def change_status(
     publishing: PublishingRepo = Depends(publishing_repo),
 ) -> ProductDetail | JSONResponse:
     """``published`` starts ``ProductPublishingWorkflow`` and returns ``202`` (B9)."""
+    # Publish: PublishingRepo.accept commits ``publishing``, then starts the workflow
+    # (workflows/client.py), which runs in catalog-worker (workflows/publishing.py).
+    # Every other target: ProductRepo.change_status, synchronous.
     if body.status == ProductStatus.PUBLISHED:
         accepted = await publishing.accept(principal, product_id, body.version)
         out = PublishAcceptedOut.from_accepted(accepted)
@@ -172,7 +189,11 @@ async def publish_status(
     principal: Principal = Depends(require_catalog_writer),
     publishing: PublishingRepo = Depends(publishing_repo),
 ) -> PublishStatusOut:
-    """Why a publish failed, without a Temporal login (Q8 (0002))."""
+    """Why a publish failed, without a Temporal login (Q8 (0002)).
+
+    Running: the step comes from a Temporal query (PublishingRepo.status). Failed:
+    from the product_publish_failures row written by PublishingRepo.fail.
+    """
     return PublishStatusOut.from_status(await publishing.status(principal, product_id))
 
 
@@ -249,7 +270,10 @@ async def upload_media(
     storage: MediaStorage = Depends(media_storage),
     settings: Settings = Depends(get_settings),
 ) -> MediaWritten:
-    """Binary upload to object storage (B12); processed in the next publish run."""
+    """Binary upload to object storage (B12); processed in the next publish run.
+
+    ``storage`` is ``app.state.storage``: MinioStorage, built in main.py.
+    """
     # Read one byte past the ceiling so an oversize upload is refused, not truncated.
     data = await file.read(settings.media_max_bytes + 1)
     write = await repo.upload(

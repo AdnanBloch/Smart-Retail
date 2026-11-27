@@ -1,4 +1,9 @@
-"""``/api/v1/merchants``: merchant profiles (RFC 0003 §3.1.2, IDN-14)."""
+"""``/api/v1/merchants``: merchant profiles (RFC 0003 §3.1.2, IDN-14).
+
+``Depends(merchant_repo)`` is the factory in app/v1/merchants/dependencies.py;
+the work is in app/v1/merchants/repo.py ``MerchantRepo``. Role guards come
+from ``smartretail_common.auth`` via app/core/dependencies.py.
+"""
 
 import uuid
 

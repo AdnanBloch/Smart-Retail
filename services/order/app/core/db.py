@@ -3,7 +3,9 @@
 from app.core.config import Settings
 from smartretail_common.db import Database, get_session
 
-# Request-scoped session dependency (reads the Database from app.state.db).
+# Request-scoped session dependency (reads the Database from app.state.db, set in
+# main.py). Code: smartretail_common/db.py get_session. FastAPI caches it per
+# request, so every repo built for one request shares this session.
 get_db = get_session
 
 

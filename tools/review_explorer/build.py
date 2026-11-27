@@ -153,7 +153,10 @@ def doc_id(path: Path) -> str:
     if path == ROOT / "README.md":
         return "repo-readme"
     rel = path.relative_to(DOCS)
-    return ("archive-" if "archive" in rel.parts else "") + path.stem
+    stem = path.stem
+    if stem == "README" and len(rel.parts) > 1:
+        stem = f"{rel.parts[-2]}-README"  # docs/walkthroughs/README.md and docs/README.md
+    return ("archive-" if "archive" in rel.parts else "") + stem
 
 
 def doc_group(path: Path) -> str:

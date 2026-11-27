@@ -2,6 +2,10 @@
 
 Never logs passwords, tokens, API keys or request/response bodies; callers
 are responsible for not passing them, and ``Authorization`` is never read here.
+
+WHO CALLS IT: each service's app/core/logger.py ``init_logger`` (and the
+identity and catalog seeds). ``request_id`` and ``user_id`` come from
+context.py, so every log line of one request carries the same id.
 """
 
 import json

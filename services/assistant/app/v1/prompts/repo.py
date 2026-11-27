@@ -10,6 +10,10 @@ safe. :func:`seed_templates` inserts a new version only when a body changed,
 deactivating the previous one in the same transaction (one active per key).
 When the table has no row for a key, the file itself is used (version 0), so
 a fresh database works before ``make seed``.
+
+Callers: chat/agent/turn.py ``ChatTurn._plan`` (chat and classifier system
+prompts), generations/repo.py ``build_request`` (via service.py and bulk_repo.py)
+and app/seed.py (``seed_templates``).
 """
 
 from dataclasses import dataclass

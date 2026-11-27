@@ -1,5 +1,13 @@
 """Carrier updates (RFC 0005 §3.1.1.4). One implementation for the admin
-simulation route and, in Milestone 3, the HMAC-signed webhook."""
+simulation route and, in Milestone 3, the HMAC-signed webhook.
+
+Called by routes.py ``simulate_carrier`` (``POST /orders/{id}/shipment/status``,
+admin) through the ``shipment_repo`` factory. Not part of the saga: the
+workflow only creates the shipment (activities.create_shipment). The write is
+``OrderRepo.advance``, which writes the ``shipment.status_changed`` outbox row
+that notification and analytics consume.
+Walkthrough: docs/walkthroughs/04-after-the-order.md §2.
+"""
 
 import uuid
 from dataclasses import dataclass
@@ -39,6 +47,8 @@ class ShipmentRepo:
         carrier_event_id: str | None = None,
     ) -> CarrierUpdate:
         """Repeating the current status is a no-op; any other illegal move is 409."""
+        # These two checks read without a lock, for a quick answer. advance()
+        # below locks the row and checks the transition again.
         order = await self.orders.get_any(order_id)
         if order.shipment_status == status:
             return CarrierUpdate(order, applied=False)

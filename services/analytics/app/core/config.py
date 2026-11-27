@@ -1,3 +1,18 @@
+"""analytics settings: one ``Settings`` object per process.
+
+Values come from environment variables (pydantic-settings, case-insensitive;
+docker-compose.yml's ``x-analytics-env`` sets the Mongo ones). Shared fields
+(JWT, log level) come from ``BaseServiceSettings`` in
+``smartretail_common.config``. ``_lookback_inside_raw_window`` fails start-up
+on a reconciliation window that ``raw_events`` could not cover.
+
+Who reads them (all through ``get_settings``): main.py (the API),
+app/v1/metrics/consumers/__main__.py (consumer and DLQ observer),
+app/v1/metrics/cli ``main`` and app/v1/metrics/tasks/maintenance.py. The
+Celery app itself (app/core/celery_app.py) reads its broker URL from the
+environment directly.
+"""
+
 from functools import lru_cache
 
 from pydantic import model_validator

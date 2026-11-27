@@ -4,6 +4,19 @@ One process, consumer group ``inventory``, both topics; each handler lives
 with the entity whose state it changes (ARC-D27) and this module, used by
 two entities, only wires them to the platform's ``EventConsumer`` (dedupe,
 retry, DLQ and manual offset commit are the base's, RFC 0001 §3.1.1.1).
+
+Runs as the ``inventory-consumer`` container. Where each event goes:
+
+* ``catalog.product.published`` (catalog's outbox, sent by outbox-relay) →
+  ``app/v1/stock/consumers/catalog_product_published.py`` → ``StockRepo.insert_initial``.
+* ``order.cancelled`` (order's ``OrderRepo.advance`` outbox row) →
+  ``app/v1/reservations/consumers/order_cancelled.py`` →
+  ``ReservationRepo.release_for_order``.
+
+No ``store`` is passed, so ``EventConsumer`` uses ``PostgresDedupeStore``: the
+``processed_events`` claim and the handler share one transaction in inventory_db
+that the store commits. So a handler must never commit itself.
+Walkthrough: docs/walkthroughs/03-inventory.md §5.
 """
 
 import asyncio
@@ -26,6 +39,8 @@ def build(settings: Settings, codec: AvroCodec, dlq: Publisher) -> EventConsumer
         group=GROUP,
         handlers={
             "catalog.product.published": catalog_product_published.handler(settings),
+            # Handlers are looked up by event_type in EventConsumer._outcome
+            # (common/events/consumer.py). Walkthrough: docs/walkthroughs/04-after-the-order.md §1.
             "order.cancelled": order_cancelled.handler(settings),
         },
         sessionmaker=db.sessionmaker,

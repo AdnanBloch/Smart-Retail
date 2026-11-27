@@ -2,6 +2,14 @@
 
 Rotated and revoked sessions are indistinguishable, so presenting any revoked
 token is treated as reuse and revokes every live session of the user.
+
+Called by app/v1/auth/routes.py ``refresh`` and ``logout`` (built by
+``session_repo`` in app/v1/auth/dependencies.py). New tokens come from
+``TokenRepo`` (token_repo.py). ``revoke_all_sessions`` is also used by
+app/v1/users/repo.py ``UserRepo`` on password, role and active changes.
+Revoking sessions only stops refresh: an access token already issued stays
+valid until it expires, because every service verifies it locally.
+Walkthrough: docs/walkthroughs/01-gateway-and-identity.md §3.
 """
 
 import uuid
@@ -58,6 +66,7 @@ class SessionRepo:
         if current is None:
             raise InvalidRefreshToken()
         if current.revoked_at is not None:
+            # Commit before raising, so the revocation is kept, not rolled back.
             await revoke_all_sessions(self.session, current.user_id)
             await self.session.commit()
             raise InvalidRefreshToken()

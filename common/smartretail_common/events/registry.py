@@ -4,6 +4,12 @@ Each event type maps to one topic, one key and one Avro schema. The registered
 schema of a topic is the envelope record with that topic's payload record as
 its ``payload`` field, so the envelope is written once (``envelope.avsc``) and
 every topic stays in step with it.
+
+WHO USES IT: events/serde.py (schemas), events/relay.py (topic per event
+type), events/consumer.py ``EventConsumer.topics`` (what to subscribe to),
+events/envelope.py (``event_version``), analytics consumers (every event
+with a schema) and scripts/topics.py (creates topics, registers schemas).
+Walkthrough: docs/walkthroughs/05-assistant-and-events.md §B3.
 """
 
 import copy
@@ -28,6 +34,7 @@ class UnknownEvent(LookupError):
 class EventSpec:
     event_type: str
     topic: str
+    # Documentation only: the relay always keys by aggregate_id (walkthrough 05 §C).
     key: str
     cleanup: str
     schema_file: str | None

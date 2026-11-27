@@ -1,4 +1,17 @@
-"""ASGI entry point: ``uvicorn --factory main:create_application``."""
+"""ASGI entry point: ``uvicorn --factory main:create_application``.
+
+This process (container ``analytics``) only serves the read API. The writes
+happen in two other processes built from the same package:
+``analytics-consumer`` (app/v1/metrics/consumers/__main__.py) and
+``analytics-celery`` (app/core/celery_app.py).
+
+``app.state`` is read by ``Depends(...)`` factories: ``mongo`` and ``settings``
+by app/v1/metrics/dependencies.py ``get_repo``; ``verifier`` by
+``require_roles`` (``smartretail_common.auth``) behind app/core/dependencies.py.
+The verifier loads identity's public keys from ``JWKS_URL`` at start-up (the
+mounted PEM if that fails).
+Walkthrough: docs/walkthroughs/04-after-the-order.md §4.
+"""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager

@@ -4,6 +4,11 @@ RFC 0007 §3.1.1.2. The event → notification table is a per-type constant in
 code (NTF-3): preferences are deferred, so this is where they would plug in.
 Payload field names are the producers' real Avro schemas (NTF-8 as amended,
 NTF-D33).
+
+Used by recording_repo.py ``RecordingRepo.record`` (``resolve``,
+``derive_scope``), tasks/dispatch.py (``backoff_seconds``), and the code that
+splits in_app from e-mail rows (``DISPATCHED_CHANNELS``: after_commit.py,
+dispatch_repo.py, repo.py). To change who gets which message, edit ``_TABLE``.
 """
 
 import random

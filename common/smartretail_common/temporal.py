@@ -6,6 +6,35 @@ activities that call another service over HTTP (RFC 0006 INV-5). Workflow
 steps, timeouts and compensations belong to the owning service.
 
 Requires the ``temporalio`` package (``smartretail-common[temporal]``).
+
+WHO USES IT (order and catalog only):
+
+* ``TemporalClientFactory``: built in order and catalog main.py and passed to
+  workflows/client.py (``TemporalOrderWorkflows`` / ``TemporalPublishStarter``),
+  which start, signal and query workflows. order-celery's recovery task
+  (order tasks/maintenance.py) builds one too. The workers
+  (workflows/worker.py) call ``Client.connect`` directly instead.
+* ``as_activity_errors`` and ``business_failure``: order and catalog
+  workflows/activities.py, around every call into their own service layer.
+* ``raise_for_activity``: order and catalog clients/inventory.py, after every
+  HTTP call to inventory.
+* ``default_retry`` and ``activity_idempotency_token`` are not used by any
+  service today; the workflows build their own RetryPolicy (e.g.
+  order_workflow.py ``_retry``).
+
+HOW AN ERROR BECOMES RETRY OR COMPENSATE: Temporal retries an activity unless
+the error is an ``ApplicationError`` with ``non_retryable=True`` or its
+``type`` is in the policy's ``non_retryable_error_types``.
+
+* ``business_failure`` → non-retryable. The workflow gets it at once and
+  compensates (order_workflow.py ``_fail`` reads the ``type``).
+* a 4xx ``DomainError`` (``as_activity_errors``) or a 4xx response other than
+  401/408/429 (``raise_for_activity``) → ``business_failure``, type = the
+  exception class name or the problem slug (``IllegalTransition``,
+  ``insufficient-stock``).
+* 5xx ``DomainError``, 401, 408, 429, 5xx responses → a plain, retryable
+  ``ApplicationError``; anything else (timeouts, connection errors) is
+  retried the same way, under the step's RetryPolicy.
 """
 
 import asyncio

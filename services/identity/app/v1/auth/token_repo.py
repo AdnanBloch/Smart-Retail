@@ -1,6 +1,12 @@
 """Access-token issuance (RFC 0003 IDN-6).
 
 Claims never include email, name, phone or is_active.
+
+Built per request by ``token_repo`` in app/v1/auth/dependencies.py. Called by
+``AuthenticationRepo.login`` and ``SessionRepo.refresh`` (``new_session`` then
+``pair``) and by ``ClientCredentialsRepo.issue`` (``service_token``). Signing
+is ``KeyRing.sign`` in app/core/security.py. Every service verifies these
+tokens with ``JwtVerifier`` in ``smartretail_common.auth``.
 """
 
 import time

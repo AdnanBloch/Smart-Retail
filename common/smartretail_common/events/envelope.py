@@ -1,4 +1,10 @@
-"""The envelope every event carries (RFC 0000 §3.1.2.4)."""
+"""The envelope every event carries (RFC 0000 §3.1.2.4).
+
+Made from an outbox row by events/relay.py ``run_once`` (``from_outbox``),
+written and read by events/serde.py ``AvroCodec``, and handed to every
+consumer handler: the ``Envelope`` argument of each handler in a service's
+handler dict (events/consumer.py ``Handler``).
+"""
 
 import uuid
 from dataclasses import dataclass, field

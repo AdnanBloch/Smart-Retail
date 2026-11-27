@@ -10,6 +10,11 @@ A full run holds a Postgres advisory lock, so a second full run is refused
 (``409`` from the API). Products never seen by the indexer are backfilled by
 the indexer itself: a new consumer group reads the compacted
 ``catalog.product.published`` topic from the earliest offset (AST-Q1, AST-D36).
+
+Started by POST /api/v1/search/index/reindex (search/routes.py ``reindex``,
+``send_task`` by name) → search/tasks/maintenance.py ``run_reindex`` in
+``assistant-celery`` → ``reindex_with_settings`` here; or by hand with ``main``.
+Each product goes through indexing_repo.py ``IndexingRepo.index_payload``.
 """
 
 import argparse

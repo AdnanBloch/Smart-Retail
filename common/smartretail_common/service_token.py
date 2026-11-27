@@ -5,6 +5,16 @@ so activities call ``/internal/*`` routes with a short-lived ``typ=service``
 token that ``identity`` mints from a client-credentials grant. The token is
 cached and refreshed at 80 % of its lifetime; a 401 from a callee forces a
 refresh on the next call.
+
+WHO USES IT: the Temporal workers. order and catalog
+app/v1/*/workflows/worker.py ``run`` build one ``ServiceTokenClient`` (client
+``temporal-worker``, scope ``inventory:internal``) and pass it to their
+clients/inventory.py ``InventoryClient``, which sends ``headers()`` on every
+call. temporal.py ``raise_for_activity`` calls ``invalidate`` on a 401.
+WHAT IT CALLS: POST ``token_url`` (identity's /api/v1/auth/token, directly,
+never through the gateway) → identity auth/client_credentials_repo.py
+``ClientCredentialsRepo.issue``. Inventory checks the token with auth.py
+``require_scope``. Walkthrough: docs/walkthroughs/01-gateway-and-identity.md §4.
 """
 
 import asyncio
@@ -13,6 +23,7 @@ from dataclasses import dataclass
 
 import httpx
 
+from smartretail_common.context import get_request_id
 from smartretail_common.errors import DependencyUnavailable
 
 REFRESH_AT = 0.8
@@ -54,7 +65,16 @@ class ServiceTokenClient:
         self._token = None
 
     async def headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {await self.token()}"}
+        """The bearer token, plus ``X-Request-ID`` when a correlation id is set.
+
+        The called service adopts that id (``RequestContextMiddleware``), so its
+        rows and events carry the caller's correlation id. A Temporal activity
+        has no request of its own: it sets the id from the workflow input first
+        (``set_request_id``)."""
+        headers = {"Authorization": f"Bearer {await self.token()}"}
+        if request_id := get_request_id():
+            headers["X-Request-ID"] = request_id
+        return headers
 
     async def _fetch(self) -> None:
         form = {

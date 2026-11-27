@@ -4,6 +4,26 @@ Every path follows the canonical lock order — ``stock_items`` rows in
 ascending ``variant_id``, then ``reservations`` rows — inside
 ``in_locked_transaction``, and writes the ledger and outbox rows in the same
 transaction. Idempotent re-requests are answered before ``transition()``.
+
+WHO CALLS IT
+* ``routes.py`` (order-worker's saga over HTTP): reserve, commit, release, reverse.
+* ``consumers/order_cancelled.py`` (inventory-consumer): release_for_order.
+* ``sweeper.py`` sweep_once (Celery Beat or the in-process loop): expire_due.
+
+WHAT IT CALLS NEXT
+* ``app/v1/stock/locking.py`` in_locked_transaction / locked: timeouts, commit,
+  retry on contention. The real logic is the ``work()`` closure in each method.
+* ``app/v1/stock/ledger_repo.py`` record: one ``stock_movements`` row per change.
+* ``app/v1/stock/events.py`` reserved / released / stockout → ``write_outbox``: only
+  adds a row in this transaction; outbox-relay publishes it after the commit.
+  ``inventory.stockout`` is consumed by notification (merchant in-app message,
+  consumers/record.py) and analytics (rollups.py); ``inventory.reserved`` and
+  ``inventory.released`` only by analytics, which keeps them as raw events.
+
+THE DATABASE BACKSTOP (``app/v1/stock/models.py`` StockItem): the CHECK
+``on_hand >= reserved AND reserved >= 0`` refuses any oversell even if this code is
+wrong (mapped to 409 in locking.py), and ``available`` is a generated column, so
+nothing here ever writes it. Walkthrough: docs/walkthroughs/03-inventory.md §0, §2.
 """
 
 import uuid
@@ -89,7 +109,7 @@ class ReservationRepo:
         correlation_id: str | None = None,
     ) -> ReserveResult:
         """All-or-nothing across lines (I7); a repeat for the order replays (B3)."""
-        merged = normalise(lines)
+        merged = normalise(lines)  # merged and sorted: the lock order
         # Fast reject (INV-8): an unlocked read can only refuse, never grant. It is
         # skipped for an order that already holds reservations, so that a retried
         # reserve replays instead of being refused against its own holding.
@@ -102,6 +122,9 @@ class ReservationRepo:
             return await self._reserve_locked(order_id, merged, actor, correlation_id)
 
         outcome = await in_locked_transaction(self.session, self.settings, work)
+        # A list = shortages found under the locks. work() returned before writing
+        # anything, so that transaction committed empty; _refuse now writes the
+        # stockout event in a new one and raises 409 insufficient-stock.
         if isinstance(outcome, list):
             await self._refuse(order_id, outcome, correlation_id)
         assert isinstance(outcome, ReserveResult)
@@ -121,6 +144,9 @@ class ReservationRepo:
                 .order_by(Reservation.variant_id)
             )
         )
+        # Replay (B3): same lines, all still held → return them (route answers 200).
+        # Anything else for this order (other lines, or released/expired) → 409.
+        # The unique (order_id, variant_id) constraint is the last guard (I3).
         if existing:
             same = {(r.variant_id, r.quantity) for r in existing} == {
                 (line.variant_id, line.quantity) for line in lines
@@ -143,6 +169,8 @@ class ReservationRepo:
         expires_at = datetime.now(UTC) + timedelta(
             seconds=self.settings.inventory_reservation_ttl_seconds
         )
+        # The only writes. Counters, reservation rows, ledger and outbox rows all go
+        # into this one transaction; in_locked_transaction commits it.
         created: list[Reservation] = []
         for line in lines:
             item = items[line.variant_id]
@@ -227,6 +255,9 @@ class ReservationRepo:
     async def _items(
         self, variant_ids: list[uuid.UUID], *, lock: bool
     ) -> dict[uuid.UUID, StockItem]:
+        # ORDER BY variant_id + FOR UPDATE takes the row locks in the canonical order
+        # (INV-D7). populate_existing reloads rows the session already holds (e.g.
+        # from the unlocked fast-reject read) with the values seen under the lock.
         stmt = (
             select(StockItem)
             .where(StockItem.variant_id.in_(variant_ids))
@@ -239,6 +270,8 @@ class ReservationRepo:
 
     # --- single-reservation paths -------------------------------------------
 
+    # Commit checks status, not expires_at: an unswept held row still holds its stock (INV-6,
+    # INV-D13). Walkthrough: docs/walkthroughs/03-inventory.md §2.
     async def commit(
         self, reservation_id: uuid.UUID, *, actor: str, correlation_id: str | None = None
     ) -> Reservation:
@@ -306,6 +339,9 @@ class ReservationRepo:
 
         return await in_locked_transaction(self.session, self.settings, work)
 
+    # Called by the order.cancelled consumer, a safety net behind the saga's release. Uses
+    # locked(), not in_locked_transaction: the consumer's dedupe store owns the commit.
+    # Walkthrough: docs/walkthroughs/03-inventory.md §5.
     async def release_for_order(
         self,
         order_id: uuid.UUID,
@@ -421,6 +457,9 @@ class ReservationRepo:
                     .limit(self.settings.inventory_sweep_batch_size)
                 )
             )
+            # End the unlocked read. Each _expire_one is its own locked transaction, so
+            # locks are held one row at a time and each expiry commits on its own. An
+            # error (e.g. InventoryContended) ends this run; the next tick retries.
             await self.session.commit()
             for reservation_id in candidates:
                 if await self._expire_one(reservation_id, cutoff):
